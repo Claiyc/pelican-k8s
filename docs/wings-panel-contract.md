@@ -8,11 +8,11 @@ Wings node.
 
 | Repo | Commit | Notes |
 |---|---|---|
-| `github.com/pelican/wings` | `27f67c8` (2026-11-23, after `v1.0.0-rc.3`) | Go module `github.com/pelican/wings`, MIT; Docker client `github.com/moby/moby` |
+| `github.com/pelican/wings` | `507dbee` (2026-12-01, `v1.0.0-rc.4`) | Go module `github.com/pelican/wings`, MIT; Docker client `github.com/moby/moby` |
 | `github.com/pelican/panel` | `cb455ad` (2026-11-19, `v1.0.0-rc.4`) | Laravel 13 / Filament 5, AGPL-3.0 |
 
 Paths below are relative to the respective repo root. Pelican is still at release candidates
-(Panel `v1.0.0-rc.4`, Wings `v1.0.0-rc.3`), so
+(Panel `v1.0.0-rc.4`, Wings `v1.0.0-rc.4`), so
 **re-verify this document when bumping versions**.
 
 ---
@@ -368,7 +368,7 @@ the Panel pre-expands every other placeholder (`{{server.build.default.port}}`, 
   - requires owner, admin, or subuser permission `file.sftp`, and validates server state
   - responds `{user: <uuid>, server: <uuid>, permissions: [...]}`
 - Wings stores these in `ssh.Permissions.Extensions` (`sftp/server.go:513-522`). The file handler checks
-  `file.read`, `file.read-content`, `file.create`, `file.update` and `file.delete` (`sftp/handler.go:22-26`),
+  `file.read`, `file.read-content`, `file.create`, `file.update` and `file.delete` (`sftp/handler.go:23-27`),
   and `sftp.read_only` applies globally.
 - Host key: ED25519 at `<system.data>/.sftp/id_ed25519`, generated if missing. Algorithms are pinned
   (`sftp/server.go:210-225`); `MaxAuthTries` is 6.
@@ -376,7 +376,10 @@ the Panel pre-expands every other placeholder (`{{server.build.default.port}}`, 
   128 connections authenticating at once, 16 per IP address or IPv6 /64
   (`system.sftp.max_authenticating_connections_per_ip`); 32 authenticated connections per user and server
   (`system.sftp.max_connections_per_user`); 10 session channels per connection; 64 open files per session
-  (`sftp/handler.go:42-43`). A session channel for a server that is not on the node is rejected.
+  (`sftp/handler.go:43-44`). A session channel for a server that is not on the node is rejected.
+- A write truncates the file only when the client sets `SSH_FXF_TRUNC`, so a resumed upload keeps what is
+  already there (`sftp/handler.go:211-216`). `Setstat` applies only the attributes the client sent: the mode,
+  and the access and modification times, which also chown the path first (`sftp/handler.go:292-330`).
 - Sessions are tracked per user (`srv.Sftp().Context(user)`) and cancelled on install, transfer, restore,
   suspend and deauthorize.
 
