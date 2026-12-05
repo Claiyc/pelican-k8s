@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-05
+
+### What's Changed
+* build(deps): bump the kubernetes group with 4 updates by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/193
+* build(deps): bump softprops/action-gh-release from 3.0.4 to 3.0.5 by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/196
+* Bump Wings to v1.0.0-rc.4 and re-verify the contract by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/197
+* ci: trigger the release PR's label refresh with pull_request by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/198
+
 ## [2.4.2] - 2026-11-27
 
 ### What's Changed
@@ -348,7 +356,8 @@ with the Paper and Vanilla Minecraft eggs.
 - Local (`wings` adapter) backups live on the pod's scratch volume and do not survive pod recreation; use the S3 adapter.
 - Wings is pinned to a fork branch carrying four opt-in hooks until they are merged upstream.
 
-[Unreleased]: https://github.com/Claiyc/pelican-k8s/compare/v2.4.2...HEAD
+[Unreleased]: https://github.com/Claiyc/pelican-k8s/compare/v2.5.0...HEAD
+[2.5.0]: https://github.com/Claiyc/pelican-k8s/compare/v2.4.2...v2.5.0
 [2.4.2]: https://github.com/Claiyc/pelican-k8s/compare/v2.4.1...v2.4.2
 [2.4.1]: https://github.com/Claiyc/pelican-k8s/compare/v2.4.0...v2.4.1
 [2.4.0]: https://github.com/Claiyc/pelican-k8s/compare/v2.3.1...v2.4.0
