@@ -801,6 +801,14 @@ func (r *GameServerReconciler) reconcileResize(s *scope, pod *corev1.Pod) (recre
 	want := render.GameResources(s.settings.Build, s.class.Spec.Resources)
 	have := pod.Spec.Containers[i].Resources
 	if resourcesEqual(want, have) {
+		// The kubelet tried and failed, for example because the runtime
+		// cannot update a running container's resources: retrying in place
+		// would not help, so the change lands on a fresh pod.
+		if msg, failed := resizeFailed(pod); failed {
+			r.setCondition(s, v1alpha1.ConditionResizePending, metav1.ConditionTrue, "ResizeError",
+				truncate("the kubelet could not resize the game container in place ("+msg+"); a new game pod applies it once the process is offline"))
+			return true
+		}
 		if deferred := resizeDeferred(pod); deferred != "" {
 			r.setCondition(s, v1alpha1.ConditionResizePending, metav1.ConditionTrue, deferred, "in-place resize is pending; it is applied at the next pod recreate")
 		} else {

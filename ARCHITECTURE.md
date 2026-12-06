@@ -765,7 +765,7 @@ status:
     - type: AgentRelocating      # True while the agent pod moves to the game pod's node: WaitingForWork, Relocating; False: SameNode, NoGamePod (§7.7)
     - type: InstallPrepared      # agent holds the install lock for spec.install.generation
     - type: Installed            # True once a generation finished; reason Succeeded or Failed
-    - type: ResizePending        # in-place resize of the game pod deferred, infeasible or needing a recreate
+    - type: ResizePending        # in-place resize of the game pod deferred, infeasible, failed or needing a recreate
     - type: RecreatePending      # pod recreate waiting for the process to be offline: TemplateChanged, AgentTemplateChanged, RestartRequested, ResizeNeedsRecreate, SharedIPNodeMismatch, SharedIPPortsOutdated (§9.3); TransportChanged: pods of the other tls setting being replaced without waiting (§12.6)
     - type: NodeLost             # a pod Terminating on a NotReady node (with failover.forceDeleteAfter, §14)
     - type: DiskShrinkRefused    # Panel disk_space below the PVC size
@@ -1052,7 +1052,7 @@ agents never open the volume at once.
 
 | Change | Operator action |
 |---|---|
-| `build.memory_limit/cpu_limit` | With a game pod: patch its `resize` subresource. `Infeasible` or `Deferred` sets `ResizePending`. Removing a limit (Panel "unlimited") cannot be applied in place: `ResizePending` (reason `RecreateRequired`) and `RecreatePending`. Without a game pod: nothing; the next start uses the new values |
+| `build.memory_limit/cpu_limit` | With a game pod: patch its `resize` subresource. `Infeasible` or `Deferred` sets `ResizePending`. A resize the kubelet failed to apply (`PodResizeInProgress` with reason `Error`, for example a runtime that cannot update a running container) sets `ResizePending` (reason `ResizeError`) and `RecreatePending`. Removing a limit (Panel "unlimited") cannot be applied in place: `ResizePending` (reason `RecreateRequired`) and `RecreatePending`. Without a game pod: nothing; the next start uses the new values |
 | `build.disk_space` | Expand the PVC; a smaller value sets `DiskShrinkRefused` |
 | `allocations`, `container.image`, server name, any other game pod template change | Update the exposure Service and the NetworkPolicies at once. With a game pod: `RecreatePending`; the game pod is deleted when the process is `offline` (§8.5), and a pod whose game container never started is replaced at once. Without one: nothing |
 | Agent pod template change (agent image, class agent resources, …) | `RecreatePending`; the agent pod is deleted when the process is `offline` and the agent has no in-flight work (§7.7) |

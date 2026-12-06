@@ -961,6 +961,17 @@ func nodeReady(n *corev1.Node) bool {
 	return false
 }
 
+// resizeFailed reports an in-place resize the kubelet failed to apply, with
+// its message.
+func resizeFailed(pod *corev1.Pod) (string, bool) {
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.PodResizeInProgress && c.Status == corev1.ConditionTrue && c.Reason == corev1.PodReasonError {
+			return c.Message, true
+		}
+	}
+	return "", false
+}
+
 func resizeDeferred(pod *corev1.Pod) string {
 	for _, c := range pod.Status.Conditions {
 		if (c.Type == "PodResizePending" || c.Type == "PodResizeInProgress") && c.Status == corev1.ConditionTrue {
