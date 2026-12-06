@@ -99,7 +99,6 @@ jobs:
       - name: Run the lifecycle and sandbox scenarios under gVisor
         env:
           RUNTIME: gvisor
-          DIAG_ONLY: "1" # TEMPORARY: revert before merge
           # Scheduling scenarios do not depend on the runtime; these drive a
           # server through install, start, console, stop, crash and pod loss.
           RUN: ^(TestStartStop|TestConsoleSurvivesAgentPodDeletion|TestGamePodDeletedWhileRunning|TestCrashWithoutRestart|TestShimTokenHidden|TestSandboxRuntime|TestSandboxOOM|TestResizeInPlace|TestRuntimePerformance)$
