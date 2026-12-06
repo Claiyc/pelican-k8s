@@ -313,7 +313,9 @@ type SchedulingSpec struct {
 }
 
 // PrefersAgentNode reports the effective preferAgentNode (default true).
-func (s SchedulingSpec) PrefersAgentNode() bool { return s.PreferAgentNode == nil || *s.PreferAgentNode }
+func (s SchedulingSpec) PrefersAgentNode() bool {
+	return s.PreferAgentNode == nil || *s.PreferAgentNode
+}
 
 // GameServerClassSpec is the cluster-side policy for a set of GameServers.
 type GameServerClassSpec struct {

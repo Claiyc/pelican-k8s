@@ -769,6 +769,7 @@ status:
     - type: RecreatePending      # pod recreate waiting for the process to be offline: TemplateChanged, AgentTemplateChanged, RestartRequested, ResizeNeedsRecreate, SharedIPNodeMismatch, SharedIPPortsOutdated (§9.3); TransportChanged: pods of the other tls setting being replaced without waiting (§12.6)
     - type: NodeLost             # a pod Terminating on a NotReady node (with failover.forceDeleteAfter, §14)
     - type: DiskShrinkRefused    # Panel disk_space below the PVC size
+    - type: RuntimeClassReady    # present while the class names a RuntimeClass; False (NotFound) while one is missing
     - type: Orphaned             # set by the gateway when the Panel no longer lists the server (§13)
 ```
 
@@ -1934,7 +1935,7 @@ node, so set `podDisruptionBudget.enabled: false` on single-node clusters.
   `InstallTimeout`, `InstallScriptMissing`; process: `Power`, `Synced`, `Suspended`,
   `GameContainerTerminated`; pod: `Recreate`, `Replace`, `Resized`, `AgentRelocating`, `SharedIPMove`, `SharedIPPorts`, `ForceDelete`,
   `LegacyPodDeleted`, `LegacyPowerAdopted`, `ClassNotFound`, `DigestLookupFailed`, `EntrypointLookupFailed`; storage:
-  `VolumeExpanded`, `ResizeFailed`, `SnapshotCreated`, `SnapshotFailed`, `InvalidSnapshotSchedule`,
+  `VolumeExpanded`, `ResizeFailed`, `RuntimeClassNotFound`, `SnapshotCreated`, `SnapshotFailed`, `InvalidSnapshotSchedule`,
   `VolumeRetained`; TLS: `CertificateRenewed`, `CertificateSecretKept`; deletion: `AgentDeleteFailed`, `AgentKillFailed`);
   conditions (§7.2).
 - **Gateway:** `GET /api/diagnostics` (§5.2) and `GET /healthz`.

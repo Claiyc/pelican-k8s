@@ -60,6 +60,9 @@ const (
 	ConditionNodeLost        = "NodeLost"
 	ConditionOrphaned        = "Orphaned"
 	ConditionDiskShrink      = "DiskShrinkRefused"
+	// ConditionRuntimeClassReady is present while the class names a
+	// RuntimeClass, and False while one it names does not exist.
+	ConditionRuntimeClassReady = "RuntimeClassReady"
 )
 
 // PanelSpec mirrors the server as the Panel describes it. It is written by the

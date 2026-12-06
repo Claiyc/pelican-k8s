@@ -257,8 +257,11 @@ overhead:
   A running server has two pods, the game pod and the agent pod, so it pays
   the overhead twice.
 - If the RuntimeClass does not exist, the API server rejects the pods. The
-  game and agent StatefulSets then show `FailedCreate` events, and an install
-  Job creates no pod and fails at `install.activeDeadlineSeconds`.
+  operator then sets the GameServer's `RuntimeClassReady` condition to `False`
+  (reason `NotFound`) and records a `RuntimeClassNotFound` event; the game and
+  agent StatefulSets show `FailedCreate` events, and an install Job creates no
+  pod and fails at `install.activeDeadlineSeconds`. The condition turns `True`
+  within about 30 seconds of the RuntimeClass being created.
 - The pods' `RuntimeDefault` seccomp profile is applied inside a gVisor sandbox
   only when `runsc` runs with `--oci-seccomp`. The sandbox is the stronger
   boundary either way.

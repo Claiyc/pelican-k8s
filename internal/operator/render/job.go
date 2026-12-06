@@ -132,7 +132,7 @@ func InstallJob(in *Input, gen int64) *batchv1.Job {
 					},
 					NodeSelector:     cls.NodeSelector,
 					Tolerations:      cls.Tolerations,
-					RuntimeClassName: runtimeClass(cls),
+					RuntimeClassName: RuntimeClass(cls),
 				},
 			},
 		},

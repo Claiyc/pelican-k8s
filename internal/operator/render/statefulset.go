@@ -122,7 +122,7 @@ func podSpec(in *Input) corev1.PodSpec {
 		},
 		NodeSelector:     cls.NodeSelector,
 		Tolerations:      cls.Tolerations,
-		RuntimeClassName: runtimeClass(cls),
+		RuntimeClassName: RuntimeClass(cls),
 	}
 	for _, s := range cls.ImageResolution.PullSecrets {
 		spec.ImagePullSecrets = append(spec.ImagePullSecrets, corev1.LocalObjectReference{Name: s})

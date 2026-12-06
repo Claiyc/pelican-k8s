@@ -204,6 +204,7 @@ func (r *GameServerReconciler) reconcile(s *scope) error {
 	if err := r.loadClassAndSettings(s); err != nil {
 		return err
 	}
+	r.checkRuntimeClasses(s)
 	if gone, err := r.migrateLegacy(s); err != nil || !gone {
 		return err
 	}

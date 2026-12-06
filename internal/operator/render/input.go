@@ -283,8 +283,8 @@ func boolPtr(b bool) *bool    { return &b }
 func int64Ptr(i int64) *int64 { return &i }
 func int32Ptr(i int32) *int32 { return &i }
 
-// runtimeClass returns the class's RuntimeClassName, nil when unset.
-func runtimeClass(cls v1alpha1.GameServerClassSpec) *string {
+// RuntimeClass returns the class's RuntimeClassName, nil when unset.
+func RuntimeClass(cls v1alpha1.GameServerClassSpec) *string {
 	return nonEmpty(cls.RuntimeClassName)
 }
 
@@ -295,7 +295,7 @@ func AgentRuntimeClass(cls v1alpha1.GameServerClassSpec) *string {
 	if cls.AgentRuntimeClassName != nil {
 		return nonEmpty(*cls.AgentRuntimeClassName)
 	}
-	return runtimeClass(cls)
+	return RuntimeClass(cls)
 }
 
 func nonEmpty(s string) *string {
