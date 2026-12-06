@@ -76,6 +76,21 @@ func (e *env) debugRun(t *testing.T, pod *corev1.Pod, script string) string {
 	return string(out)
 }
 
+// findProcs is a shell prelude for debugRun scripts: it sets $shim and $game
+// to the PIDs of the shim and of the egg's game process (egg/game.sh) as the
+// debug container sees them. A runtime may number them differently from the
+// game container (gVisor shows the whole sandbox), so they are found by their
+// command lines rather than by the PID the game writes.
+const findProcs = `
+shim= game=
+for p in /proc/[0-9]*; do
+  case "$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)" in
+    "/pelican/bin/shim run "*) shim=${p#/proc/} ;;
+    "/bin/sh /game.sh"*) game=${p#/proc/} ;;
+  esac
+done
+`
+
 // requireGVisor skips a scenario that only means something under gVisor.
 func requireGVisor(t *testing.T, e *env) {
 	t.Helper()
@@ -94,11 +109,6 @@ func TestShimTokenHidden(t *testing.T) {
 	s.waitAgent()
 	s.power("start")
 	game := s.waitRunning()
-	pid := strings.TrimSpace(s.readFile("/pid"))
-	if pid == "" {
-		t.Fatal("the game wrote no PID")
-	}
-
 	// kubectl exec would start a process with the token in its environment.
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -107,20 +117,14 @@ func TestShimTokenHidden(t *testing.T) {
 		t.Errorf("kubectl exec into the game pod: err %v, output %q; want a denial by pelican-game-no-exec", err, out)
 	}
 
-	report := e.debugRun(t, game, `
-shim=
-for p in /proc/[0-9]*; do
-  case "$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)" in
-    "/pelican/bin/shim run "*) shim=${p#/proc/} ;;
-  esac
-done
+	report := e.debugRun(t, game, findProcs+`
 echo "shim=$shim"
 if [ -n "$shim" ]; then
   if cat "/proc/$shim/environ" >/dev/null 2>&1; then echo "shim-environ=readable"; else echo "shim-environ=denied"; fi
 fi
-if [ ! -e /proc/`+pid+` ]; then
+if [ -z "$game" ]; then
   echo "game-process=invisible"
-elif ! env=$(tr '\0' '\n' < /proc/`+pid+`/environ); then
+elif ! env=$(tr '\0' '\n' < "/proc/$game/environ"); then
   echo "game-environ=unreadable"
 elif echo "$env" | grep -q '^PELICAN_SHIM_TOKEN='; then
   echo "game-token=present"
@@ -181,22 +185,22 @@ func TestSandboxRuntime(t *testing.T) {
 			t.Errorf("pod %s: runtimeClassName %v", p.Name, rc)
 		}
 	}
-	// gVisor's kernel log starts with "Starting gVisor...". The debug
-	// container runs in the pod's sandbox, on the same kernel as the game.
-	if out := e.debugRun(t, game, "dmesg"); !strings.Contains(out, "gVisor") {
-		t.Fatalf("the game pod does not run on gVisor; dmesg:\n%s", out)
+	// The debug container runs in the pod's sandbox, on the same kernel as
+	// the game. Under gVisor that kernel is the sentry, which reports its own
+	// release, not the node's.
+	node := &corev1.Node{}
+	if err := e.c.Get(context.Background(), client.ObjectKey{Name: game.Spec.NodeName}, node); err != nil {
+		t.Fatal(err)
+	}
+	kernel := e.debugRun(t, game, `uname -r; cat /proc/version; dmesg 2>&1 | head -n 3`)
+	t.Logf("node kernel %s; inside the game pod:\n%s", node.Status.NodeInfo.KernelVersion, kernel)
+	if release, _, _ := strings.Cut(kernel, "\n"); strings.TrimSpace(release) == node.Status.NodeInfo.KernelVersion {
+		t.Fatalf("the game pod runs on the node's kernel %s, not in a sandbox", release)
 	}
 	// The egg's done line, read from the console the gateway relays.
 	c.waitOutput("Server ready", false)
 
-	pid := strings.TrimSpace(s.readFile("/pid"))
-	t.Logf("cgroup files seen by the game process:\n%s", e.debugRun(t, game, `
-root=/proc/`+pid+`/root
-[ -d "$root/sys/fs/cgroup" ] || { echo "(the game's root is not visible; the debug container's own view)"; root=; }
-cd "$root/sys/fs/cgroup" 2>/dev/null || { echo "no /sys/fs/cgroup"; exit 0; }
-for f in cgroup.controllers memory.current memory.max memory.stat memory.events cpu.stat io.stat; do
-  if [ -r "$f" ]; then echo "== $f"; head -n 8 "$f"; else echo "== $f: missing"; fi
-done`))
+	t.Logf("cgroup files seen by the game process:\n%s", e.debugRun(t, game, findProcs+cgroupReport))
 	// Give the shim a few stats samples before reading what Wings reports.
 	time.Sleep(15 * time.Second)
 	if code, out := e.do(t, http.MethodGet, e.gateway, "/api/servers/"+s.uuid, "", nil); code == http.StatusOK {
@@ -212,6 +216,16 @@ done`))
 	}
 }
 
+// cgroupReport lists the cgroup v2 files the shim samples, as the game process
+// sees them (through /proc/<pid>/root), after findProcs.
+const cgroupReport = `
+root=
+if [ -n "$game" ] && [ -d "/proc/$game/root/sys/fs/cgroup" ]; then root=/proc/$game/root; else echo "(the game's root is not visible; the debug container's own view)"; fi
+cd "$root/sys/fs/cgroup" 2>/dev/null || { echo "no /sys/fs/cgroup"; exit 0; }
+for f in cgroup.controllers memory.current memory.peak memory.max memory.events memory.stat cpu.stat io.stat; do
+  if [ -r "$f" ]; then echo "== $f"; head -n 8 "$f"; else echo "== $f: missing"; fi
+done`
+
 // A game that runs out of memory under gVisor. The outcome is logged, not
 // asserted: whether the shim, the pod status and Wings report the OOM kill is
 // what this scenario finds out (pull request #202).
@@ -225,8 +239,8 @@ func TestSandboxOOM(t *testing.T) {
 	c.waitFor("auth success")
 	s.power("start")
 	// Wings' crash handler prints the exit code and the OOM flag.
-	line := c.waitOutput("Out of memory:", true)
-	t.Logf("Wings: %q", line)
+	t.Logf("Wings: %q", c.waitOutput("Exit code:", true))
+	t.Logf("Wings: %q", c.waitOutput("Out of memory:", true))
 	gs := s.gs()
 	if le := gs.Status.Process.LastExit; le != nil {
 		t.Logf("GameServer lastExit: code %d, oomKilled %v", le.Code, le.OOMKilled)
@@ -234,6 +248,7 @@ func TestSandboxOOM(t *testing.T) {
 		t.Log("GameServer lastExit: none (the game container did not terminate)")
 	}
 	if p := s.gamePod(); p != nil {
+		t.Logf("cgroup files after the kill:\n%s", e.debugRun(t, p, findProcs+cgroupReport))
 		for _, cs := range p.Status.ContainerStatuses {
 			if term := cs.LastTerminationState.Terminated; term != nil {
 				t.Logf("container %s: restarts %d, last termination %s (code %d)", cs.Name, cs.RestartCount, term.Reason, term.ExitCode)
