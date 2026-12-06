@@ -3,6 +3,7 @@ package supervisor
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -376,6 +377,36 @@ func TestReadyFile(t *testing.T) {
 	waitEvent(t, c, protocol.TypeExited, 5*time.Second)
 	if exists() {
 		t.Fatal("ready after the process exited")
+	}
+}
+
+// The readiness listener must accept and close each probe connection: a
+// connection left in the accept queue keeps its slot after the peer closes,
+// so a listener that never accepts fails every probe once the queue is full
+// (net.core.somaxconn probes, about 5.7 hours at a 5-second period).
+func TestReadyListenerAcceptsAndCloses(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { closeAccepted(ln); close(done) }()
+	for i := 0; i < 3; i++ {
+		conn, err := net.DialTimeout("tcp", ln.Addr().String(), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if _, err := conn.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+			t.Fatalf("probe connection %d: read %v, want EOF from the shim closing it", i, err)
+		}
+		_ = conn.Close()
+	}
+	_ = ln.Close()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("closeAccepted did not return after the listener closed")
 	}
 }
 

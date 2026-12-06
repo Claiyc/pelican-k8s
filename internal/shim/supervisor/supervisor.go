@@ -295,8 +295,11 @@ func (s *Supervisor) setReady(ready bool) {
 	}
 }
 
-// setReadyListener listens on ReadyAddr while ready. Nothing is ever read
-// from it: the probe only needs the connection to be accepted by the kernel.
+// setReadyListener listens on ReadyAddr while ready. The probe only needs the
+// TCP handshake, so each connection is accepted and closed at once. It must be
+// accepted: a connection the peer has closed still holds its place in the
+// accept queue, and once the queue (net.core.somaxconn) is full every later
+// probe times out.
 func (s *Supervisor) setReadyListener(ready bool) {
 	if s.o.ReadyAddr == "" {
 		return
@@ -317,6 +320,23 @@ func (s *Supervisor) setReadyListener(ready bool) {
 		return
 	}
 	s.readyLn = ln
+	go closeAccepted(ln)
+}
+
+// closeAccepted accepts and closes connections until ln is closed.
+func closeAccepted(ln net.Listener) {
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			// A transient error such as EMFILE: back off instead of spinning.
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		_ = c.Close()
+	}
 }
 
 // updateReady keeps the readiness file in line with the agent's state: present
