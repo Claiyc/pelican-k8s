@@ -561,6 +561,28 @@ func TestInstallJob(t *testing.T) {
 	}
 }
 
+func TestRuntimeClassName(t *testing.T) {
+	unset := testInput(t, nil)
+	for name, spec := range map[string]corev1.PodSpec{
+		"game": GamePodTemplate(unset).Spec, "agent": AgentPodTemplate(unset).Spec, "install": InstallJob(unset, 2).Spec.Template.Spec,
+	} {
+		if spec.RuntimeClassName != nil {
+			t.Fatalf("%s pod: runtimeClassName %q without a class value", name, *spec.RuntimeClassName)
+		}
+	}
+	set := testInput(t, func(in *Input) { in.Class.Spec.RuntimeClassName = "gvisor" })
+	for name, spec := range map[string]corev1.PodSpec{
+		"game": GamePodTemplate(set).Spec, "agent": AgentPodTemplate(set).Spec, "install": InstallJob(set, 2).Spec.Template.Spec,
+	} {
+		if spec.RuntimeClassName == nil || *spec.RuntimeClassName != "gvisor" {
+			t.Fatalf("%s pod: runtimeClassName %v, want gvisor", name, spec.RuntimeClassName)
+		}
+	}
+	if TemplateHash(GamePodTemplate(unset)) == TemplateHash(GamePodTemplate(set)) || TemplateHash(AgentPodTemplate(unset)) == TemplateHash(AgentPodTemplate(set)) {
+		t.Fatal("a changed runtimeClassName must change the template hash, so pods are recreated")
+	}
+}
+
 func TestContainerImageRef(t *testing.T) {
 	if ContainerImageRef("img:tag", "sha256:abc") != "img:tag@sha256:abc" || ContainerImageRef("img:tag@sha256:old", "sha256:new") != "img:tag@sha256:new" || ContainerImageRef("img:tag", "") != "img:tag" {
 		t.Fatal("image ref")

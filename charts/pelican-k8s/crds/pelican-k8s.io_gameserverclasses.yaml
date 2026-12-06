@@ -386,6 +386,11 @@ spec:
                     minimum: 1
                     type: integer
                 type: object
+              runtimeClassName:
+                description: |-
+                  RuntimeClassName is applied to both pods and install Jobs, for example
+                  a sandboxed runtime such as gVisor. Empty uses the node's default runtime.
+                type: string
               scheduling:
                 description: SchedulingSpec configures where game pods are placed
                   (ARCHITECTURE.md 7.7).
