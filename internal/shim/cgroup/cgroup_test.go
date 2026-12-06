@@ -1,6 +1,7 @@
 package cgroup
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -79,5 +80,82 @@ func TestMissingFiles(t *testing.T) {
 	s := r.Sample(time.Time{})
 	if s.MemoryBytes != 0 || s.UptimeMillis != 0 || s.NetworkRx != 0 {
 		t.Fatalf("expected zeros, got %+v", s)
+	}
+}
+
+// writeProc creates a fake /proc process entry.
+func writeProc(t *testing.T, root, pid, stat, statm, io string) {
+	t.Helper()
+	dir := filepath.Join(root, pid)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{"stat": stat, "statm": statm, "io": io} {
+		if content == "" {
+			continue
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// statLine builds a /proc/<pid>/stat line with the given CPU times in ticks.
+func statLine(pid, comm string, utime, stime, cutime, cstime int) string {
+	return fmt.Sprintf("%s (%s) S 0 1 1 0 -1 4194560 100 0 0 0 %d %d %d %d 20 0 1 0 100 1000000 250 18446744073709551615\n", pid, comm, utime, stime, cutime, cstime)
+}
+
+// Without a cgroup (gVisor) the sample sums the container's processes:
+// resident memory, CPU time including waited-for children, and storage I/O.
+func TestSampleFromProc(t *testing.T) {
+	root := t.TempDir()
+	proc := filepath.Join(root, "proc")
+	writeProc(t, proc, "1", statLine("1", "shim", 10, 5, 100, 50), "5000 1000 100 1 0 900 0\n", "rchar: 1\nread_bytes: 4096\nwrite_bytes: 8192\n")
+	// A command name with a space and a parenthesis, as games have.
+	writeProc(t, proc, "42", statLine("42", "my game) x", 200, 100, 0, 0), "90000 25000 300 1 0 20000 0\n", "read_bytes: 1000\nwrite_bytes: 0\n")
+	writeProc(t, proc, "self", "", "", "") // not a PID
+	if err := os.WriteFile(filepath.Join(root, "meminfo"), []byte("MemTotal:  1048576 kB\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := &Reader{Root: filepath.Join(root, "nocgroup"), NetDev: filepath.Join(root, "missing"), MemInfo: filepath.Join(root, "meminfo"), Proc: proc, UseProc: true}
+	if r.Available() {
+		t.Fatal("no cgroup hierarchy at Root")
+	}
+	st := r.Sample(time.Time{})
+	page := uint64(os.Getpagesize())
+	if st.MemoryBytes != 26000*page || st.MemoryLimitBytes != 1<<30 || st.DiskReadBytes != 5096 || st.DiskWrite != 8192 {
+		t.Fatalf("sample %+v", st)
+	}
+	if r.prevCPUUsec != (165+300)*1_000_000/userHZ {
+		t.Fatalf("CPU %d µs", r.prevCPUUsec)
+	}
+	if r.OOMKills() != 0 {
+		t.Fatal("no OOM counter without a cgroup")
+	}
+	// One second later the game has used another 50 ticks (0.5 s): 50 %.
+	writeProc(t, proc, "42", statLine("42", "my game) x", 230, 120, 0, 0), "90000 25000 300 1 0 20000 0\n", "")
+	r.prevAt = r.prevAt.Add(-time.Second)
+	if st := r.Sample(time.Time{}); st.CPUPercent < 45 || st.CPUPercent > 55 {
+		t.Fatalf("CPU %.1f %%, want about 50", st.CPUPercent)
+	}
+}
+
+func TestCPUTicksMalformed(t *testing.T) {
+	dir := t.TempDir()
+	for name, content := range map[string]string{"noparen": "1 shim S 0", "short": "1 (shim) S 0 1"} {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := cpuTicks(p); got != 0 {
+			t.Errorf("%s: %d ticks", name, got)
+		}
+	}
+	if cpuTicks(filepath.Join(dir, "missing")) != 0 || residentPages(filepath.Join(dir, "missing")) != 0 {
+		t.Error("missing files read as zero")
+	}
+	empty := &Reader{Proc: filepath.Join(dir, "absent"), UseProc: true}
+	if tot, usec := empty.procSample(); tot != (procTotals{}) || usec != 0 {
+		t.Errorf("absent /proc: %+v %d", tot, usec)
 	}
 }

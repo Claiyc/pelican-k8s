@@ -93,11 +93,12 @@ func runCmd(args []string, logger *slog.Logger) error {
 	o.Logger = logger
 	if !noStats {
 		cg := cgroup.New()
-		if cg.Available() {
-			o.Cgroup = cg
-		} else {
-			logger.Warn("cgroup v2 not available, stats disabled")
+		if !cg.Available() {
+			// gVisor, for one, gives the container no cgroup hierarchy.
+			logger.Info("cgroup v2 not available, stats from /proc")
+			cg.UseProc = true
 		}
+		o.Cgroup = cg
 	}
 	return supervisor.New(o).Run(context.Background())
 }

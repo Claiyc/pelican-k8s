@@ -262,6 +262,11 @@ overhead:
   agent StatefulSets show `FailedCreate` events, and an install Job creates no
   pod and fails at `install.activeDeadlineSeconds`. The condition turns `True`
   within about 30 seconds of the RuntimeClass being created.
+- gVisor gives the containers no cgroup hierarchy, so the shim takes the
+  Panel's memory, CPU and disk figures from the game container's processes in
+  `/proc`. gVisor enforces the memory limit by failing allocations: a game that
+  runs out of memory exits with its own error, which the Panel shows as a crash,
+  not as an out-of-memory kill.
 - The pods' `RuntimeDefault` seccomp profile is applied inside a gVisor sandbox
   only when `runsc` runs with `--oci-seccomp`. The sandbox is the stronger
   boundary either way.

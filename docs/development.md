@@ -82,7 +82,7 @@ it is merged.
 |---|---|
 | `internal/shim/supervisor` | PTY process supervisor (PID 1 of the game pod); connects to the agent pod and serves it |
 | `internal/shim/protocol` | JSON-lines protocol, token handshake, the agent's listener and client |
-| `internal/shim/cgroup` | cgroup v2 and `/proc/net/dev` sampling |
+| `internal/shim/cgroup` | cgroup v2 and `/proc/net/dev` sampling; `/proc` process sampling where there is no cgroup v2 (gVisor) |
 | `internal/shim/prepare` | PVC layout, entrypoint probe, install-run |
 | `internal/shim/ringbuf` | the console history buffer |
 | `internal/agent/app` | Wings boot sequence without Docker |

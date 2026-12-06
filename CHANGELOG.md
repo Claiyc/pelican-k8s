@@ -13,6 +13,7 @@ All notable changes to this project are documented here. The format follows
 * The admission policy `pelican-game-no-exec` (`admissionPolicies.denyGameExec`, on by default) denies `kubectl exec` into game pods, whose processes would carry the shim token where the game process can read it. Use `kubectl debug --target=game` instead (docs/operations.md).
 
 ### Fixed
+* Under gVisor, whose containers have no cgroup hierarchy, the shim takes memory, CPU and disk usage from the container's processes in `/proc` instead of reporting nothing, so the Panel shows real figures.
 * An in-place resize the kubelet fails to apply now gives the server a new game pod once its process is offline, instead of waiting for an unrelated recreate (`ResizePending` reason `ResizeError`).
 * Game pods start under gVisor: the shim is copied readable (mode 0555) and the game container's readiness probe dials the shim on port 8083 (or the next port no allocation uses) instead of executing `shim ready`, so no process but the non-dumpable shim carries the shim token. The game pod template changes, so every server gets a new game pod once its process is offline after the upgrade.
 

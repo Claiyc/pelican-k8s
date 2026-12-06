@@ -4,6 +4,7 @@ package placement
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os/exec"
@@ -203,10 +204,24 @@ func TestSandboxRuntime(t *testing.T) {
 	t.Logf("cgroup files seen by the game process:\n%s", e.debugRun(t, game, findProcs+cgroupReport))
 	// Give the shim a few stats samples before reading what Wings reports.
 	time.Sleep(15 * time.Second)
-	if code, out := e.do(t, http.MethodGet, e.gateway, "/api/servers/"+s.uuid, "", nil); code == http.StatusOK {
-		t.Logf("server details with utilization: %s", truncate(out, 2000))
-	} else {
-		t.Logf("server details: %d %s", code, truncate(out, 500))
+	// gVisor gives the container no cgroup: the shim samples /proc, so Wings
+	// still reports the game's memory.
+	code, out := e.do(t, http.MethodGet, e.gateway, "/api/servers/"+s.uuid, "", nil)
+	if code != http.StatusOK {
+		t.Fatalf("server details: %d %s", code, truncate(out, 500))
+	}
+	t.Logf("server details with utilization: %s", truncate(out, 2000))
+	var details struct {
+		Utilization struct {
+			MemoryBytes      uint64 `json:"memory_bytes"`
+			MemoryLimitBytes uint64 `json:"memory_limit_bytes"`
+		} `json:"utilization"`
+	}
+	if err := json.Unmarshal([]byte(out), &details); err != nil {
+		t.Fatal(err)
+	}
+	if details.Utilization.MemoryBytes == 0 || details.Utilization.MemoryLimitBytes == 0 {
+		t.Errorf("Wings reports memory %d of %d bytes under gVisor", details.Utilization.MemoryBytes, details.Utilization.MemoryLimitBytes)
 	}
 
 	s.power("stop")
