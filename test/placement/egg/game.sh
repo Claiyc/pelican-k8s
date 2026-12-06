@@ -5,7 +5,8 @@
 # present it exits with code 3 right after starting; with /home/container/oom
 # present it becomes a process that allocates memory until it is killed. The
 # console command "alloc N" fills an N MiB buffer once and reports whether it
-# could.
+# could. The buffer is filled from /dev/urandom: gVisor can serve a read of
+# /dev/zero without using memory, so zeros would not count against the limit.
 d=/home/container
 echo "$$" >> "$d/starts"
 echo "$$" > "$d/pid"
@@ -30,7 +31,7 @@ while true; do
         ;;
       "alloc "*)
         n=${line#alloc }
-        if dd if=/dev/zero of=/dev/null bs="${n}M" count=1 2>/dev/null; then echo "alloc $n ok"; else echo "alloc $n failed"; fi
+        if dd if=/dev/urandom of=/dev/null bs="${n}M" count=1 iflag=fullblock 2>/dev/null; then echo "alloc $n ok"; else echo "alloc $n failed"; fi
         ;;
     esac
   elif [ $? -le 128 ]; then
