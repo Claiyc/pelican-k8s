@@ -175,6 +175,7 @@ YAML
   kubectl logs gvisor-mem || true
   kubectl get pod gvisor-mem -o jsonpath='{.status.phase} {.status.containerStatuses[0].state} {.status.containerStatuses[0].lastState}{"\n"}' || true
   kubectl delete pod gvisor-mem --wait=false
+  if [[ "${DIAG_ONLY:-0}" == 1 ]]; then log "DIAG_ONLY: stopping after the diagnostics"; exit 0; fi
 fi
 
 log "build and load images ($TAG)"
