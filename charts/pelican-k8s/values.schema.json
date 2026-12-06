@@ -1304,6 +1304,11 @@
           "items": {"$ref": "#/definitions/toleration"},
           "default": []
         },
+        "runtimeClassName": {
+          "description": "RuntimeClass of agent pods, game pods and install Jobs, for example a sandboxed runtime such as gVisor. Empty uses the node's default runtime.",
+          "allOf": [{"$ref": "#/definitions/dnsSubdomainOrEmpty"}],
+          "default": ""
+        },
         "priorityClassName": {
           "description": "PriorityClass of game pods. Empty uses the cluster default.",
           "allOf": [{"$ref": "#/definitions/dnsSubdomainOrEmpty"}],

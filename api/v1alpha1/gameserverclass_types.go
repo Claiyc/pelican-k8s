@@ -344,6 +344,9 @@ type GameServerClassSpec struct {
 	// NodeSelector and Tolerations are applied to both pods and install Jobs.
 	NodeSelector map[string]string   `json:"nodeSelector,omitempty"`
 	Tolerations  []corev1.Toleration `json:"tolerations,omitempty"`
+	// RuntimeClassName is applied to both pods and install Jobs, for example
+	// a sandboxed runtime such as gVisor. Empty uses the node's default runtime.
+	RuntimeClassName string `json:"runtimeClassName,omitempty"`
 	// PriorityClassName is applied to game pods.
 	PriorityClassName string `json:"priorityClassName,omitempty"`
 	// AgentPriorityClassName is applied to agent pods. It should rank above

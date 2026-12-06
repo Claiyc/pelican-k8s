@@ -120,8 +120,9 @@ func podSpec(in *Input) corev1.PodSpec {
 			FSGroupChangePolicy: fsGroupPolicy(corev1.FSGroupChangeOnRootMismatch),
 			SeccompProfile:      &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 		},
-		NodeSelector: cls.NodeSelector,
-		Tolerations:  cls.Tolerations,
+		NodeSelector:     cls.NodeSelector,
+		Tolerations:      cls.Tolerations,
+		RuntimeClassName: runtimeClass(cls),
 	}
 	for _, s := range cls.ImageResolution.PullSecrets {
 		spec.ImagePullSecrets = append(spec.ImagePullSecrets, corev1.LocalObjectReference{Name: s})

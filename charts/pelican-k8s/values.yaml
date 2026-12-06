@@ -283,6 +283,9 @@ defaultClass:
       preferAgentNode: true
     nodeSelector: {}
     tolerations: []
+    # RuntimeClass of agent pods, game pods and install Jobs, for example
+    # gvisor. Empty uses the node's default runtime.
+    runtimeClassName: ""
     priorityClassName: ""
 
 # More GameServerClasses, keyed by name, each the default class with some fields

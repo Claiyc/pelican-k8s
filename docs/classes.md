@@ -223,6 +223,7 @@ with a clear message otherwise.
 | `suspendScalesToZero` | false | Run no agent pod for a suspended server (it never has a game pod) |
 | `terminationGracePeriodSeconds` | 660 | Must exceed Wings' 10-minute stop wait |
 | `nodeSelector` / `tolerations` | | Applied to game pods, agent pods and install Jobs |
+| `runtimeClassName` | | RuntimeClass of game pods, agent pods and install Jobs, for example a sandboxed runtime such as gVisor that puts a user-space kernel between the egg's code and the node. The RuntimeClass must exist and its handler must be installed on every node the class's pods can run on. A change gives each server new pods once the process is offline |
 | `priorityClassName` | | Priority class of game pods |
 | `agentPriorityClassName` | `pelican-agent` | Priority class of agent pods. It must rank above the game pods', so an agent that follows its game pod to a full node can preempt lower-priority pods there when evicting some of them makes room for it; it stays `Pending` when no such set of pods exists, or when the class's `preemptionPolicy` is `Never` (chart `agentPriorityClass.preemptionPolicy`) and the node is full |
 

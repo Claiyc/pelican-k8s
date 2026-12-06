@@ -848,6 +848,7 @@ spec:
   suspendScalesToZero: false      # also run no agent pod for a suspended server
   nodeSelector: {}                # both pods and install Jobs
   tolerations: []                 # both pods and install Jobs
+  runtimeClassName: ""            # both pods and install Jobs, e.g. gvisor
   priorityClassName: ""           # game pods
   agentPriorityClassName: pelican-agent   # agent pods; the chart's PriorityClass, above game pods (§7.7)
 ```
@@ -894,6 +895,7 @@ spec:
     seccompProfile: {type: RuntimeDefault}
   imagePullSecrets: <class pullSecrets>
   nodeSelector / tolerations: <class>
+  runtimeClassName: <class runtimeClassName>   # unset when empty
 ```
 
 **Agent pod** (`gs-<uuid>-agent-0`):

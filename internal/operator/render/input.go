@@ -261,6 +261,14 @@ func Hash(v any) string {
 
 func boolPtr(b bool) *bool    { return &b }
 func int64Ptr(i int64) *int64 { return &i }
+
+// runtimeClass returns the class's RuntimeClassName, nil when unset.
+func runtimeClass(cls v1alpha1.GameServerClassSpec) *string {
+	if cls.RuntimeClassName == "" {
+		return nil
+	}
+	return &cls.RuntimeClassName
+}
 func int32Ptr(i int32) *int32 { return &i }
 
 func fmtUID(uid int64) string { return fmt.Sprintf("%d", uid) }
