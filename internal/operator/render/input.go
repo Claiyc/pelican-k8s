@@ -285,10 +285,24 @@ func int32Ptr(i int32) *int32 { return &i }
 
 // runtimeClass returns the class's RuntimeClassName, nil when unset.
 func runtimeClass(cls v1alpha1.GameServerClassSpec) *string {
-	if cls.RuntimeClassName == "" {
+	return nonEmpty(cls.RuntimeClassName)
+}
+
+// AgentRuntimeClass returns the RuntimeClass of agent pods: the class's
+// AgentRuntimeClassName when set (empty meaning the node's default runtime),
+// otherwise its RuntimeClassName. nil means the node's default runtime.
+func AgentRuntimeClass(cls v1alpha1.GameServerClassSpec) *string {
+	if cls.AgentRuntimeClassName != nil {
+		return nonEmpty(*cls.AgentRuntimeClassName)
+	}
+	return runtimeClass(cls)
+}
+
+func nonEmpty(s string) *string {
+	if s == "" {
 		return nil
 	}
-	return &cls.RuntimeClassName
+	return &s
 }
 
 func fmtUID(uid int64) string { return fmt.Sprintf("%d", uid) }

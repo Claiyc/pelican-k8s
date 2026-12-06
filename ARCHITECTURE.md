@@ -852,6 +852,7 @@ spec:
   nodeSelector: {}                # both pods and install Jobs
   tolerations: []                 # both pods and install Jobs
   runtimeClassName: ""            # both pods and install Jobs, e.g. gvisor
+  # agentRuntimeClassName:        # agent pods instead; "" = node default, unset = runtimeClassName
   priorityClassName: ""           # game pods
   agentPriorityClassName: pelican-agent   # agent pods; the chart's PriorityClass, above game pods (§7.7)
 ```
@@ -907,6 +908,7 @@ spec:
 spec:
   serviceAccountName: pelican-agent
   priorityClassName: <class agentPriorityClassName>
+  runtimeClassName: <class agentRuntimeClassName, else runtimeClassName>   # unset when empty
   initContainers:
     - name: prepare
       image: <class images.shim>

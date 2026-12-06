@@ -347,6 +347,9 @@ type GameServerClassSpec struct {
 	// RuntimeClassName is applied to both pods and install Jobs, for example
 	// a sandboxed runtime such as gVisor. Empty uses the node's default runtime.
 	RuntimeClassName string `json:"runtimeClassName,omitempty"`
+	// AgentRuntimeClassName overrides RuntimeClassName for agent pods: unset
+	// uses RuntimeClassName, empty uses the node's default runtime.
+	AgentRuntimeClassName *string `json:"agentRuntimeClassName,omitempty"`
 	// PriorityClassName is applied to game pods.
 	PriorityClassName string `json:"priorityClassName,omitempty"`
 	// AgentPriorityClassName is applied to agent pods. It should rank above

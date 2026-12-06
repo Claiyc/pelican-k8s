@@ -243,6 +243,7 @@ func AgentPodTemplate(in *Input) corev1.PodTemplateSpec {
 	spec := podSpec(in)
 	spec.ServiceAccountName = sa
 	spec.PriorityClassName = priority
+	spec.RuntimeClassName = AgentRuntimeClass(cls)
 	spec.InitContainers = []corev1.Container{prepare}
 	spec.Containers = []corev1.Container{agent}
 	spec.Volumes = []corev1.Volume{

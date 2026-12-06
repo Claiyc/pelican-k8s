@@ -1309,6 +1309,10 @@
           "allOf": [{"$ref": "#/definitions/dnsSubdomainOrEmpty"}],
           "default": ""
         },
+        "agentRuntimeClassName": {
+          "description": "RuntimeClass of agent pods instead of runtimeClassName. Empty uses the node's default runtime; unset follows runtimeClassName.",
+          "allOf": [{"$ref": "#/definitions/dnsSubdomainOrEmpty"}]
+        },
         "priorityClassName": {
           "description": "PriorityClass of game pods. Empty uses the cluster default.",
           "allOf": [{"$ref": "#/definitions/dnsSubdomainOrEmpty"}],

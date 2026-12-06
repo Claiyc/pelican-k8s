@@ -589,6 +589,36 @@ func TestRuntimeClassName(t *testing.T) {
 	}
 }
 
+// agentRuntimeClassName overrides runtimeClassName for agent pods only: empty
+// puts them on the node's default runtime, a name on that RuntimeClass.
+func TestAgentRuntimeClassName(t *testing.T) {
+	for name, tc := range map[string]struct {
+		agent *string
+		want  string
+	}{
+		"inherits":        {nil, "gvisor"},
+		"default runtime": {ptr(""), ""},
+		"own class":       {ptr("kata"), "kata"},
+	} {
+		in := testInput(t, func(in *Input) {
+			in.Class.Spec.RuntimeClassName = "gvisor"
+			in.Class.Spec.AgentRuntimeClassName = tc.agent
+		})
+		got := ""
+		if rc := AgentPodTemplate(in).Spec.RuntimeClassName; rc != nil {
+			got = *rc
+		}
+		if got != tc.want {
+			t.Errorf("%s: agent runtimeClassName %q, want %q", name, got, tc.want)
+		}
+		for pod, spec := range map[string]corev1.PodSpec{"game": GamePodTemplate(in).Spec, "install": InstallJob(in, 2).Spec.Template.Spec} {
+			if rc := spec.RuntimeClassName; rc == nil || *rc != "gvisor" {
+				t.Errorf("%s: %s pod runtimeClassName %v, want gvisor", name, pod, rc)
+			}
+		}
+	}
+}
+
 // The readiness listener shares the network namespace with the game process,
 // so it moves off every allocation port, and the probe follows it.
 func TestGameReadyPortAvoidsAllocations(t *testing.T) {
@@ -1041,3 +1071,5 @@ func TestSharedIPNodePin(t *testing.T) {
 		t.Fatal("sharing under Local changed the template hash")
 	}
 }
+
+func ptr[T any](v T) *T { return &v }
