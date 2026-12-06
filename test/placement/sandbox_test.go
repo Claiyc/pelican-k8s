@@ -264,31 +264,41 @@ func (c *console) waitOutput(substr string, soft bool) string {
 	_ = c.c.SetReadDeadline(time.Now().Add(4 * time.Minute))
 	var seen []string
 	for {
-		var m struct {
-			Event string   `json:"event"`
-			Args  []string `json:"args"`
-		}
-		if err := c.c.ReadJSON(&m); err != nil {
+		lines, err := c.readOutput()
+		if err != nil {
 			msg := fmt.Sprintf("waiting for console output %q: %v; last lines: %q", substr, err, seen)
-			if soft {
-				c.t.Log(msg)
-				return ""
+			if !soft {
+				c.t.Fatal(msg)
 			}
-			c.t.Fatal(msg)
+			c.t.Log(msg)
+			return ""
 		}
-		if m.Event != "console output" {
-			continue
+		for _, l := range lines {
+			if strings.Contains(l, substr) {
+				return l
+			}
 		}
-		for _, a := range m.Args {
-			if strings.Contains(a, substr) {
-				return a
-			}
-			seen = append(seen, a)
-			if len(seen) > 10 {
-				seen = seen[1:]
-			}
+		seen = append(seen, lines...)
+		if len(seen) > 10 {
+			seen = seen[len(seen)-10:]
 		}
 	}
+}
+
+// readOutput reads one console frame and returns its lines when it is
+// "console output", none otherwise.
+func (c *console) readOutput() ([]string, error) {
+	var m struct {
+		Event string   `json:"event"`
+		Args  []string `json:"args"`
+	}
+	if err := c.c.ReadJSON(&m); err != nil {
+		return nil, err
+	}
+	if m.Event != "console output" {
+		return nil, nil
+	}
+	return m.Args, nil
 }
 
 func truncate(s string, n int) string {

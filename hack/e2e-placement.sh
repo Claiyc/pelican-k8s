@@ -74,7 +74,7 @@ case "$RUNTIME" in
   gvisor)
     log "gVisor $GVISOR_RELEASE for the workers"
     GVISOR_DIR=$(mktemp -d)
-    curl -fsSL -o "$GVISOR_DIR/gvisor.tar.bz2" "https://storage.googleapis.com/gvisor/releases/release/$GVISOR_RELEASE/x86_64/gvisor.tar.bz2"
+    curl --proto =https --proto-redir =https -fsSL -o "$GVISOR_DIR/gvisor.tar.bz2" "https://storage.googleapis.com/gvisor/releases/release/$GVISOR_RELEASE/x86_64/gvisor.tar.bz2"
     echo "$GVISOR_SHA512  $GVISOR_DIR/gvisor.tar.bz2" | sha512sum -c -
     # runsc starts the sentry and its other helpers from gvisor-bin/ next to
     # its own binary, so the workers mount that directory too.
