@@ -76,7 +76,9 @@ case "$RUNTIME" in
     GVISOR_DIR=$(mktemp -d)
     curl -fsSL -o "$GVISOR_DIR/gvisor.tar.bz2" "https://storage.googleapis.com/gvisor/releases/release/$GVISOR_RELEASE/x86_64/gvisor.tar.bz2"
     echo "$GVISOR_SHA512  $GVISOR_DIR/gvisor.tar.bz2" | sha512sum -c -
-    tar -xjf "$GVISOR_DIR/gvisor.tar.bz2" -C "$GVISOR_DIR" runsc containerd-shim-runsc-v1
+    # runsc starts the sentry and its other helpers from gvisor-bin/ next to
+    # its own binary, so the workers mount that directory too.
+    tar -xjf "$GVISOR_DIR/gvisor.tar.bz2" -C "$GVISOR_DIR" runsc containerd-shim-runsc-v1 gvisor-bin
     # kind's containerd puts pods in systemd cgroups (SystemdCgroup = true);
     # runsc must read the cgroup paths kubelet passes the same way. Debug logs
     # stay on the node for the failure diagnostics.
@@ -86,11 +88,12 @@ case "$RUNTIME" in
   debug = "true"
   debug-log = "/var/log/runsc/%ID%/"
 TOML
-    # Every worker mounts the binaries and the runsc config; containerd learns
+    # Every worker mounts the binaries, their helpers and the runsc config; containerd learns
     # the runsc handler from the patch (kind's config is format version 2).
     awk -v d="$GVISOR_DIR" '{ print } /containerPath: \/var\/local-path-shared/ {
       print "      - hostPath: " d "/runsc"; print "        containerPath: /usr/local/bin/runsc"; print "        readOnly: true"
       print "      - hostPath: " d "/containerd-shim-runsc-v1"; print "        containerPath: /usr/local/bin/containerd-shim-runsc-v1"; print "        readOnly: true"
+      print "      - hostPath: " d "/gvisor-bin"; print "        containerPath: /usr/local/bin/gvisor-bin"; print "        readOnly: true"
       print "      - hostPath: " d "/runsc.toml"; print "        containerPath: /etc/containerd/runsc.toml"; print "        readOnly: true"
     }' "$KIND_CONFIG" >"$KIND_CONFIG.new" && mv "$KIND_CONFIG.new" "$KIND_CONFIG"
     cat >>"$KIND_CONFIG" <<'YAML'
