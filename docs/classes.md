@@ -264,9 +264,11 @@ overhead:
   within about 30 seconds of the RuntimeClass being created.
 - gVisor gives the containers no cgroup hierarchy, so the shim takes the
   Panel's memory, CPU and disk figures from the game container's processes in
-  `/proc`. gVisor enforces the memory limit by failing allocations: a game that
-  runs out of memory exits with its own error, which the Panel shows as a crash,
-  not as an out-of-memory kill.
+  `/proc`.
+- Run gVisor classes on nodes without swap. runsc leaves a sandbox's swap
+  unlimited (`memory.swap.max` of its cgroups stays `max`), so on a node with
+  swap a pod swaps past its memory limit instead of being stopped at it. The
+  pod's `memory.max` itself is set as usual.
 - gVisor costs most on system calls and storage: in the placement suite's
   rough timings on a CI runner, a loop of one-byte reads and writes takes about
   20 times as long as under runc, writing and syncing a file on the server

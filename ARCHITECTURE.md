@@ -588,8 +588,7 @@ events:
   every other process left in the container's PID namespace (e.g. a `wineserver` that left the group),
   and reaps orphans. The shim keeps running.
 - **OOM:** each run compares the cgroup's `memory.events` `oom_kill` counter before and after and sets
-  `oomKilled`. gVisor enforces the memory limit inside the sandbox by failing allocations, so a game
-  there fails with its own out-of-memory error and exits as a crash, not as `oomKilled`. On cgroup v2 kubelet sets `memory.oom.group=1`, so an OOM normally kills the whole
+  `oomKilled`. Under gVisor the container has no cgroup, so there is no counter. On cgroup v2 kubelet sets `memory.oom.group=1`, so an OOM normally kills the whole
   container, shim included, and kubelet restarts it. The operator relays every game container
   termination it sees (`lastState.terminated`: exit code, `OOMKilled`) to the agent's
   `/internal/v1/exit-state`, and the agent runs Wings' crash handling on it. When the agent reconnects

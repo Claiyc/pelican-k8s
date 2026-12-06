@@ -96,6 +96,11 @@ jobs:
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           install_only: true
+      # The runner has a swap file, and runsc leaves a sandbox's swap
+      # unlimited: a gVisor pod would swap past its memory limit instead of
+      # being OOM-killed. Kubernetes nodes run without swap.
+      - name: Turn off swap
+        run: sudo swapoff -a
       - name: Run the lifecycle and sandbox scenarios under gVisor
         env:
           RUNTIME: gvisor
