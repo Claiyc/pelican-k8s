@@ -101,5 +101,5 @@ jobs:
           RUNTIME: gvisor
           # Scheduling scenarios do not depend on the runtime; these drive a
           # server through install, start, console, stop, crash and pod loss.
-          RUN: ^(TestStartStop|TestConsoleSurvivesAgentPodDeletion|TestGamePodDeletedWhileRunning|TestCrashWithoutRestart|TestShimTokenHidden|TestSandboxRuntime|TestSandboxOOM)$
+          RUN: ^(TestStartStop|TestConsoleSurvivesAgentPodDeletion|TestGamePodDeletedWhileRunning|TestCrashWithoutRestart|TestShimTokenHidden|TestSandboxRuntime|TestSandboxOOM|TestResizeInPlace|TestRuntimePerformance)$
         run: hack/e2e-placement.sh

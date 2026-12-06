@@ -231,6 +231,121 @@ func TestSandboxRuntime(t *testing.T) {
 	}
 }
 
+// setMemoryLimit changes the server's memory limit in the fake Panel and syncs
+// it, as the Panel does when an admin edits the server's build.
+func (s *server) setMemoryLimit(mib int) {
+	s.t.Helper()
+	s.fake.Settings["build"].(map[string]any)["memory_limit"] = mib
+	body, _ := json.Marshal(s.fake)
+	if code, out := s.e.do(s.t, http.MethodPut, s.e.panel, "/_fake/servers/"+s.uuid, "application/json", strings.NewReader(string(body))); code != http.StatusNoContent {
+		s.t.Fatalf("update the server in the fake Panel: %d %s", code, out)
+	}
+	if code, out := s.e.do(s.t, http.MethodPost, s.e.gateway, "/api/servers/"+s.uuid+"/sync", "", nil); code != http.StatusNoContent {
+		s.t.Fatalf("sync: %d %s", code, out)
+	}
+}
+
+// gameMemory returns the game container's memory limit in the pod spec and
+// the one the kubelet reports as applied (status resources).
+func gameMemory(p *corev1.Pod) (spec, applied string) {
+	for _, c := range p.Spec.Containers {
+		if c.Name == "game" {
+			spec = c.Resources.Limits.Memory().String()
+		}
+	}
+	for _, cs := range p.Status.ContainerStatuses {
+		if cs.Name == "game" && cs.Resources != nil {
+			applied = cs.Resources.Limits.Memory().String()
+		}
+	}
+	return spec, applied
+}
+
+// A raised memory limit reaches the running game container. Under runc the
+// kubelet resizes it in place. Under gVisor it either does too, or reports the
+// resize as failed, and the operator gives the server a new game pod with the
+// new limit once its process is offline (ResizePending reason ResizeError).
+func TestResizeInPlace(t *testing.T) {
+	e := load(t)
+	s := e.newServer(t, serverOpts{})
+	s.waitAgent()
+	s.power("start")
+	game := s.waitRunning()
+	before, _ := gameMemory(game)
+	meminfo := func(p *corev1.Pod) string {
+		return strings.TrimSpace(e.debugRun(t, p, `grep MemTotal /proc/meminfo`))
+	}
+	if e.runtime == "gvisor" {
+		t.Logf("before: limit %s, inside the sandbox %s", before, meminfo(game))
+	}
+
+	s.setMemoryLimit(256)
+	var outcome string
+	waitFor(t, 3*time.Minute, "the new limit applied or the resize failed", func() (bool, string) {
+		p := s.gamePod()
+		if p == nil || p.UID != game.UID {
+			return false, "the game pod changed"
+		}
+		spec, applied := gameMemory(p)
+		if spec != before && applied == spec {
+			outcome = "in place"
+			return true, ""
+		}
+		if c := s.condition(v1alpha1.ConditionResizePending); c != nil && c.Reason == "ResizeError" {
+			outcome = "failed: " + c.Message
+			return true, ""
+		}
+		return false, fmt.Sprintf("spec %s, applied %s (was %s)", spec, applied, before)
+	})
+	t.Logf("runtime %s: resize %s", e.runtime, outcome)
+	if outcome == "in place" {
+		if e.runtime == "gvisor" {
+			t.Logf("after: inside the sandbox %s", meminfo(s.gamePod()))
+		}
+		return
+	}
+	if e.runtime == "runc" {
+		t.Fatal("runc resizes in place")
+	}
+	if c := s.condition(v1alpha1.ConditionRecreatePending); c == nil || c.Status != metav1.ConditionTrue {
+		t.Fatalf("a failed resize must ask for a new game pod: RecreatePending %+v", c)
+	}
+	// The new pod comes once the process is offline.
+	s.power("stop")
+	s.waitGamePodGone()
+	s.power("start")
+	fresh := s.waitRunning()
+	if spec, _ := gameMemory(fresh); spec == before {
+		t.Fatalf("the new game pod still has the old limit %s", spec)
+	}
+}
+
+// A rough comparison of the runtimes on the CI runner, logged and not asserted:
+// storage throughput on the server volume, a syscall-heavy loop (one syscall
+// per byte), and a loop of shell arithmetic that makes no syscalls. Compare
+// the lines of the runc and the gVisor job; kind on a shared VM is noisy, so
+// only large differences mean something.
+func TestRuntimePerformance(t *testing.T) {
+	e := load(t)
+	s := e.newServer(t, serverOpts{})
+	s.waitAgent()
+	s.power("start")
+	game := s.waitRunning()
+	report := e.debugRun(t, game, findProcs+`
+d=/proc/$game/root/home/container
+[ -d "$d" ] || { echo "the game's volume is not visible"; exit 0; }
+# Milliseconds since the epoch, or whole seconds where date has no %N.
+case "$(date +%N)" in *N*) now() { echo $(( $(date +%s) * 1000 )); } ;; *) now() { echo $(( $(date +%s%N) / 1000000 )); } ;; esac
+t() { label=$1; shift; s=$(now); "$@" >/dev/null 2>&1; e=$(now); echo "$label: $(( e - s )) ms"; }
+t "write 128 MiB to the volume, fsync" dd if=/dev/zero of="$d/perf" bs=1M count=128 conv=fsync
+t "read 128 MiB from the volume" dd if="$d/perf" of=/dev/null bs=1M
+t "create and remove 1000 files" sh -c 'mkdir -p "$0/files" && i=0; while [ $i -lt 1000 ]; do : > "$0/files/$i"; i=$((i+1)); done; rm -r "$0/files"' "$d"
+rm -f "$d/perf"
+t "200000 one-byte reads and writes" dd if=/dev/zero of=/dev/null bs=1 count=200000
+t "300000 shell additions" sh -c 'i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done'`)
+	t.Logf("runtime %s:\n%s", e.runtime, report)
+}
+
 // cgroupReport lists the cgroup v2 files the shim samples, as the game process
 // sees them (through /proc/<pid>/root), after findProcs.
 const cgroupReport = `

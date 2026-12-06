@@ -173,6 +173,8 @@ type server struct {
 	e    *env
 	t    *testing.T
 	uuid string
+	// fake is the server as registered with the fake Panel.
+	fake fakepanel.Server
 }
 
 type serverOpts struct {
@@ -223,7 +225,7 @@ func (e *env) newServer(t *testing.T, o serverOpts) *server {
 	if code, out := e.do(t, http.MethodPut, e.panel, "/_fake/servers/"+uuid, "application/json", strings.NewReader(string(body))); code != http.StatusNoContent {
 		t.Fatalf("register server with the fake Panel: %d %s", code, out)
 	}
-	s := &server{e: e, t: t, uuid: uuid}
+	s := &server{e: e, t: t, uuid: uuid, fake: srv}
 	t.Cleanup(s.delete)
 	if code, out := e.do(t, http.MethodPost, e.gateway, "/api/servers", "application/json", strings.NewReader(`{"uuid":"`+uuid+`","start_on_completion":false}`)); code != http.StatusAccepted {
 		t.Fatalf("create server: %d %s", code, out)
