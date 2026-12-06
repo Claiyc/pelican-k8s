@@ -1093,7 +1093,7 @@
               "default": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"]
             },
             "nodeCIDRs": {
-              "description": "Node ranges admitted on the agent port, for kubelet probes on CNIs that do not allow host traffic implicitly.",
+              "description": "Node ranges admitted on the agent port and the game pod's readiness port, for kubelet probes on CNIs that do not allow host traffic implicitly.",
               "type": "array",
               "items": {"$ref": "#/definitions/cidr"},
               "default": []

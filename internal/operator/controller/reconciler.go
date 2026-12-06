@@ -84,6 +84,9 @@ type GameServerReconciler struct {
 	// agents' certificates (ARCHITECTURE.md 12.6); AgentTransport then
 	// carries the operator's certificate from its mounted Secret.
 	CertManager *certs.CertManager
+
+	// runtimeClasses remembers the RuntimeClasses recently seen to exist.
+	runtimeClasses runtimeClassSeen
 }
 
 // reader returns Reader, or the client when unset (tests).
@@ -963,14 +966,22 @@ func nodeReady(n *corev1.Node) bool {
 }
 
 // resizeFailed reports an in-place resize the kubelet failed to apply, with
-// its message.
+// its message. A resize still pending (Deferred or Infeasible) is newer than
+// such an error and keeps waiting in place, so it wins.
 func resizeFailed(pod *corev1.Pod) (string, bool) {
+	msg, failed := "", false
 	for _, c := range pod.Status.Conditions {
-		if c.Type == corev1.PodResizeInProgress && c.Status == corev1.ConditionTrue && c.Reason == corev1.PodReasonError {
-			return c.Message, true
+		if c.Status != corev1.ConditionTrue {
+			continue
+		}
+		switch {
+		case c.Type == corev1.PodResizePending:
+			return "", false
+		case c.Type == corev1.PodResizeInProgress && c.Reason == corev1.PodReasonError:
+			msg, failed = c.Message, true
 		}
 	}
-	return "", false
+	return msg, failed
 }
 
 func resizeDeferred(pod *corev1.Pod) string {

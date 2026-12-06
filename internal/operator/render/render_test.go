@@ -463,10 +463,20 @@ func TestNetworkPolicy(t *testing.T) {
 	if np.Name != "gs-"+uuid || np.Spec.PodSelector.MatchLabels[v1alpha1.LabelComponent] != "game" {
 		t.Fatalf("game policy %+v", np.ObjectMeta)
 	}
-	// Only the game ports: the game pod serves nothing else.
-	if len(np.Spec.Ingress) != 1 || np.Spec.Ingress[0].From[0].IPBlock.CIDR != "0.0.0.0/0" || len(np.Spec.Ingress[0].Ports) != 4 {
+	// The game ports from anywhere, and the readiness listener from the
+	// node CIDRs for kubelet's probe: the game pod serves nothing else.
+	if len(np.Spec.Ingress) != 2 || np.Spec.Ingress[0].From[0].IPBlock.CIDR != "0.0.0.0/0" || len(np.Spec.Ingress[0].Ports) != 4 {
 		t.Fatalf("game ingress %+v", np.Spec.Ingress)
 	}
+	if probe := np.Spec.Ingress[1]; len(probe.From) != 1 || probe.From[0].IPBlock.CIDR != "192.0.2.10/32" || len(probe.Ports) != 1 || probe.Ports[0].Port.IntValue() != ReadyPort {
+		t.Fatalf("readiness probe ingress %+v", probe)
+	}
+	nodes := in.Class.Spec.Network.NodeCIDRs
+	in.Class.Spec.Network.NodeCIDRs = nil
+	if got := NetworkPolicy(in).Spec.Ingress; len(got) != 1 {
+		t.Fatalf("without node CIDRs only the game ports: %+v", got)
+	}
+	in.Class.Spec.Network.NodeCIDRs = nodes
 	if len(np.Spec.Egress) != 5 {
 		t.Fatalf("egress rules %d: %+v", len(np.Spec.Egress), np.Spec.Egress)
 	}

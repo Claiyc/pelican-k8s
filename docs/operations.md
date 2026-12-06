@@ -12,21 +12,26 @@ kubectl -n pelican-servers logs gs-<uuid>-agent-0          # Wings logs
 kubectl -n pelican-servers get pods -l pelican-k8s.io/component=game   # every server that is on
 ```
 
-`kubectl exec` into a game pod is denied (admission policy `pelican-game-no-exec`,
-chart `admissionPolicies.denyGameExec`): the exec'd process would carry the shim
-token, and the game process, with the same UID, could read it. Look inside a
-running game container with an ephemeral debug container instead, which shares
-the game container's processes and filesystem view but not its environment. Run
-it with the class's UID (`security.runAsUser`, 1000 by default) and no
-capabilities:
+By default `kubectl exec` into a game pod is denied: the chart installs the
+admission policy `pelican-game-no-exec` while `admissionPolicies.enabled` and
+`admissionPolicies.denyGameExec` are both true. The exec'd process would carry
+the shim token, and the game process, with the same UID, could read it. Look
+inside a running game container with an ephemeral debug container instead. It
+has an environment of its own, and with `--target=game` it shares the game
+container's processes, so the game's files are reachable through
+`/proc/<game pid>/root`. Run it with the game pod's UID and no capabilities:
 
 ```bash
-echo '{"securityContext":{"runAsUser":1000}}' > debug.json
+uid=$(kubectl -n pelican-servers get pod gs-<uuid>-0 -o jsonpath='{.spec.securityContext.runAsUser}')
+echo "{\"securityContext\":{\"runAsUser\":$uid}}" > debug.json
 kubectl -n pelican-servers debug -it gs-<uuid>-0 --target=game --image=busybox \
   --profile=restricted --custom=debug.json
 # the game's files: ls /proc/<game pid>/root/home/container
 ```
 
+Sharing the game container's processes needs a runtime that supports
+`--target`; runc and gVisor do (the placement suite checks both). Where a
+runtime does not, `ps` in the debug container lists only its own processes.
 An ephemeral container stays in the pod's spec until the pod is replaced. The
 agent pod (`kubectl exec gs-<uuid>-agent-0`) is not affected.
 

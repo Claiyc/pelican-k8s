@@ -165,9 +165,10 @@ rules:
     resources: [nodes, namespaces]
     verbs: [get, list, watch]
   # The RuntimeClasses classes name, to report a missing one (RuntimeClassReady).
+  # Read directly, without an informer, so get is enough.
   - apiGroups: [node.k8s.io]
     resources: [runtimeclasses]
-    verbs: [get, list, watch]
+    verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

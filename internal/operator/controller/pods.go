@@ -464,8 +464,6 @@ func (r *GameServerReconciler) reconcilePods(s *scope) error {
 		return r.replaceForTransport(s)
 	case restart:
 		r.setCondition(s, v1alpha1.ConditionRecreatePending, metav1.ConditionTrue, "RestartRequested", "restart requested; the pods are recreated once the process is offline and the agent has no in-flight work")
-	case resizeRecreate:
-		r.setCondition(s, v1alpha1.ConditionRecreatePending, metav1.ConditionTrue, "ResizeNeedsRecreate", "resources cannot be applied in place; the game pod is recreated once the process is offline")
 	case s.sharedIPElsewhere != "":
 		r.setCondition(s, v1alpha1.ConditionRecreatePending, metav1.ConditionTrue, reasonSharedIPNodeMismatch,
 			fmt.Sprintf("the other servers on this LoadBalancer address run on %s, where it is announced; the server is stopped and its game pod recreated there", s.sharedIPElsewhere))
@@ -478,6 +476,10 @@ func (r *GameServerReconciler) reconcilePods(s *scope) error {
 		if err := r.stopToRecreate(s, "SharedIPPorts", "its game pod predates the named ports its shared address targets"); err != nil {
 			return err
 		}
+	// After the shared-address cases: those stop the process themselves, and
+	// the game pod they recreate carries the new resources too.
+	case resizeRecreate:
+		r.setCondition(s, v1alpha1.ConditionRecreatePending, metav1.ConditionTrue, "ResizeNeedsRecreate", "resources cannot be applied in place; the game pod is recreated once the process is offline")
 	case gameOutdated:
 		r.setCondition(s, v1alpha1.ConditionRecreatePending, metav1.ConditionTrue, "TemplateChanged", "game pod template changed; the game pod is recreated once the process is offline")
 	case agentOutdated:

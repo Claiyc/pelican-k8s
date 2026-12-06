@@ -112,6 +112,10 @@ type Supervisor struct {
 	childExit chan childExit
 	readyMu   sync.Mutex
 	readyLn   net.Listener
+	// readyWant is whether the listener should be open; readyRetrying is set
+	// while a goroutine retries a listen that failed (the port was taken).
+	readyWant     bool
+	readyRetrying bool
 	// spawnMu makes "spawn the child and record its pid" atomic towards the
 	// reaper, which must know the supervised pid before it may reap it.
 	spawnMu sync.Mutex
@@ -306,21 +310,60 @@ func (s *Supervisor) setReadyListener(ready bool) {
 	}
 	s.readyMu.Lock()
 	defer s.readyMu.Unlock()
-	if ready == (s.readyLn != nil) {
-		return
-	}
+	s.readyWant = ready
 	if !ready {
-		_ = s.readyLn.Close()
-		s.readyLn = nil
+		if s.readyLn != nil {
+			_ = s.readyLn.Close()
+			s.readyLn = nil
+		}
 		return
 	}
+	if s.readyLn != nil || s.readyRetrying {
+		return
+	}
+	if err := s.listenReadyLocked(); err != nil {
+		// Another process holds the port, for example the game on a port
+		// no allocation names. Keep trying while the process should be
+		// ready, rather than until the next state change.
+		s.log.Warn("cannot open the readiness listener; retrying", "addr", s.o.ReadyAddr, "error", err)
+		s.readyRetrying = true
+		go s.retryReadyListener()
+	}
+}
+
+// readyRetryInterval is the pause between attempts to open a readiness
+// listener whose port was taken. A variable for tests.
+var readyRetryInterval = 5 * time.Second
+
+func (s *Supervisor) listenReadyLocked() error {
 	ln, err := net.Listen("tcp", s.o.ReadyAddr)
 	if err != nil {
-		s.log.Warn("cannot open the readiness listener", "addr", s.o.ReadyAddr, "error", err)
-		return
+		return err
 	}
 	s.readyLn = ln
 	go closeAccepted(ln)
+	return nil
+}
+
+// retryReadyListener opens the readiness listener once its port is free, or
+// gives up when the process should no longer be ready.
+func (s *Supervisor) retryReadyListener() {
+	for {
+		time.Sleep(readyRetryInterval)
+		s.readyMu.Lock()
+		if !s.readyWant || s.readyLn != nil {
+			s.readyRetrying = false
+			s.readyMu.Unlock()
+			return
+		}
+		if err := s.listenReadyLocked(); err == nil {
+			s.readyRetrying = false
+			s.readyMu.Unlock()
+			s.log.Info("readiness listener open", "addr", s.o.ReadyAddr)
+			return
+		}
+		s.readyMu.Unlock()
+	}
 }
 
 // closeAccepted accepts and closes connections until ln is closed.

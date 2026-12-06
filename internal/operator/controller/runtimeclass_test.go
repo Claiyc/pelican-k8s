@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	nodev1 "k8s.io/api/node/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -114,5 +115,66 @@ func countEvents(h *harness, reason string) int {
 		default:
 			return n
 		}
+	}
+}
+
+// A missing RuntimeClass stays reported when the lookup of another one fails.
+func TestRuntimeClassMissingAndLookupFailure(t *testing.T) {
+	cls := newClass()
+	cls.Spec.RuntimeClassName = "gvisor"
+	agent := "kata"
+	cls.Spec.AgentRuntimeClassName = &agent
+	h := newHarnessWith(t, interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+		if _, ok := obj.(*nodev1.RuntimeClass); ok && key.Name == "kata" {
+			return errors.New("connection refused")
+		}
+		return c.Get(ctx, key, obj, opts...)
+	}}, newGS(), cls)
+	h.reconcile(2)
+	c := runtimeClassCondition(h)
+	if c == nil || c.Status != metav1.ConditionFalse || c.Reason != "NotFound" || !strings.Contains(c.Message, `"gvisor"`) || !strings.Contains(c.Message, "connection refused") {
+		t.Fatalf("condition %+v", c)
+	}
+}
+
+// A lookup that never answers is cut off, and the reconcile goes on.
+func TestRuntimeClassLookupIsBounded(t *testing.T) {
+	old := runtimeClassTimeout
+	runtimeClassTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { runtimeClassTimeout = old })
+	cls := newClass()
+	cls.Spec.RuntimeClassName = "gvisor"
+	h := newHarnessWith(t, interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+		if _, ok := obj.(*nodev1.RuntimeClass); ok {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		return c.Get(ctx, key, obj, opts...)
+	}}, newGS(), cls)
+	h.reconcile(2)
+	if c := runtimeClassCondition(h); c == nil || c.Status != metav1.ConditionUnknown || !strings.Contains(c.Message, "deadline") {
+		t.Fatalf("condition %+v", c)
+	}
+}
+
+// A RuntimeClass seen to exist is not looked up on every reconcile.
+func TestRuntimeClassFoundIsRemembered(t *testing.T) {
+	cls := newClass()
+	cls.Spec.RuntimeClassName = "gvisor"
+	lookups := 0
+	h := newHarnessWith(t, interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+		if _, ok := obj.(*nodev1.RuntimeClass); ok {
+			lookups++
+		}
+		return c.Get(ctx, key, obj, opts...)
+	}}, newGS(), cls, &nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: "gvisor"}, Handler: "runsc"})
+	h.reconcile(4)
+	if lookups != 1 {
+		t.Fatalf("%d lookups within a minute, want 1", lookups)
+	}
+	h.now = h.now.Add(2 * time.Minute)
+	h.reconcile(1)
+	if lookups != 2 {
+		t.Fatalf("%d lookups after the minute, want 2", lookups)
 	}
 }

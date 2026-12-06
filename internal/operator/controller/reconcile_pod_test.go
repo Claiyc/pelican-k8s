@@ -264,6 +264,21 @@ func TestReconcileResizeErrorNeedsRecreate(t *testing.T) {
 	}
 }
 
+// A resize still pending is newer than a failed one: it keeps waiting in place.
+func TestReconcileResizeErrorWithPendingResizeWaits(t *testing.T) {
+	h := newPodHarness(t, true, newClass(), interceptor.Funcs{})
+	h.pod.Status.Conditions = append(h.pod.Status.Conditions,
+		corev1.PodCondition{Type: corev1.PodResizeInProgress, Status: corev1.ConditionTrue, Reason: corev1.PodReasonError, Message: "old failure"},
+		corev1.PodCondition{Type: corev1.PodResizePending, Status: corev1.ConditionTrue, Reason: corev1.PodReasonDeferred},
+	)
+	if h.r.reconcileResize(h.s, h.pod) {
+		t.Fatal("a pending resize must not be recreated for an older failure")
+	}
+	if c := condition(h.s, v1alpha1.ConditionResizePending); c == nil || c.Reason == "ResizeError" {
+		t.Fatalf("condition %+v", c)
+	}
+}
+
 func TestReconcileResizeApplies(t *testing.T) {
 	h := newPodHarness(t, true, newClass(), interceptor.Funcs{})
 	h.updateGS(func(gs *v1alpha1.GameServer) {

@@ -410,8 +410,45 @@ func TestReadyListenerAcceptsAndCloses(t *testing.T) {
 	}
 }
 
-// A port the shim cannot listen on leaves it unready instead of failing.
+// A port the shim cannot listen on leaves it unready instead of failing, and
+// the listener opens once the port is free, without another state change.
 func TestReadyListenerPortTaken(t *testing.T) {
+	old := readyRetryInterval
+	readyRetryInterval = 20 * time.Millisecond
+	t.Cleanup(func() { readyRetryInterval = old })
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(Options{ReadyAddr: taken.Addr().String(), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	s.setReadyListener(true)
+	open := func() bool {
+		s.readyMu.Lock()
+		defer s.readyMu.Unlock()
+		return s.readyLn != nil
+	}
+	if open() {
+		t.Fatal("a listener on a port in use")
+	}
+	_ = taken.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for !open() {
+		if time.Now().After(deadline) {
+			t.Fatal("the listener did not open once the port was free")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	s.setReadyListener(false)
+	if open() {
+		t.Fatal("the listener stays open while not ready")
+	}
+}
+
+// A retry stops when the process is no longer meant to be ready.
+func TestReadyListenerRetryStopsWhenUnready(t *testing.T) {
+	old := readyRetryInterval
+	readyRetryInterval = 20 * time.Millisecond
+	t.Cleanup(func() { readyRetryInterval = old })
 	taken, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -419,10 +456,20 @@ func TestReadyListenerPortTaken(t *testing.T) {
 	defer taken.Close()
 	s := New(Options{ReadyAddr: taken.Addr().String(), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	s.setReadyListener(true)
-	if s.readyLn != nil {
-		t.Fatal("a listener on a port in use")
-	}
 	s.setReadyListener(false)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		s.readyMu.Lock()
+		retrying := s.readyRetrying
+		s.readyMu.Unlock()
+		if !retrying {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the retry goes on while not ready")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // flakyListener fails its first Accept with a transient error, then reports

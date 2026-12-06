@@ -63,7 +63,10 @@ cleanup() {
   pkill -f "port-forward svc/fakepanel" 2>/dev/null || true
   if [[ "${KEEP:-0}" != 1 ]]; then "$KIND" delete cluster --name "$CLUSTER" >/dev/null 2>&1 || true; fi
   rm -f "$KIND_CONFIG"
-  [[ -n "$GVISOR_DIR" ]] && rm -rf "$GVISOR_DIR"
+  # A kept cluster's workers still mount runsc and its helpers from GVISOR_DIR.
+  if [[ -n "$GVISOR_DIR" ]]; then
+    if [[ "${KEEP:-0}" == 1 ]]; then echo "gVisor binaries of the kept cluster: $GVISOR_DIR"; else rm -rf "$GVISOR_DIR"; fi
+  fi
   exit $rc
 }
 trap cleanup EXIT
