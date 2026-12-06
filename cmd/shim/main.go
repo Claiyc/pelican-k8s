@@ -86,6 +86,26 @@ func runCmd(args []string, logger *slog.Logger) error {
 	}
 	_ = os.Unsetenv(protocol.TokenEnv)
 
+	o, noStats := runOptions(args)
+	o.Token = []byte(token)
+	o.PodUID = os.Getenv("PELICAN_POD_UID")
+	o.Stdout = os.Stdout
+	o.Logger = logger
+	if !noStats {
+		cg := cgroup.New()
+		if cg.Available() {
+			o.Cgroup = cg
+		} else {
+			logger.Warn("cgroup v2 not available, stats disabled")
+		}
+	}
+	return supervisor.New(o).Run(context.Background())
+}
+
+// runOptions parses the flags of "shim run" and the argv after "--" into the
+// supervisor options, leaving the token, pod UID, output and logger to the
+// caller. It also reports --no-stats.
+func runOptions(args []string) (supervisor.Options, bool) {
 	flags, rest := splitDashDash(args)
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	agent := fs.String("agent", "127.0.0.1:8082", "the agent's shim address (host:port)")
@@ -102,20 +122,12 @@ func runCmd(args []string, logger *slog.Logger) error {
 	noStats := fs.Bool("no-stats", false, "disable cgroup sampling")
 	_ = fs.Parse(flags)
 
-	o := supervisor.Options{Agent: *agent, Token: []byte(token), PodUID: os.Getenv("PELICAN_POD_UID"), AgentCA: *agentCA, ReadyFile: *readyFile, ReadyAddr: *readyAddr, GracePeriod: *gracePeriod, Argv: rest, ArgvFile: *argvFile, Dir: *dir, TmpDir: *tmp, RingSize: *ring, StatsInterval: *stats, KillGrace: *grace, Stdout: os.Stdout, Logger: logger}
-	if !*noStats {
-		cg := cgroup.New()
-		if cg.Available() {
-			o.Cgroup = cg
-		} else {
-			logger.Warn("cgroup v2 not available, stats disabled")
-		}
-	}
-	return supervisor.New(o).Run(context.Background())
+	return supervisor.Options{Agent: *agent, AgentCA: *agentCA, ReadyFile: *readyFile, ReadyAddr: *readyAddr, GracePeriod: *gracePeriod, Argv: rest, ArgvFile: *argvFile, Dir: *dir, TmpDir: *tmp, RingSize: *ring, StatsInterval: *stats, KillGrace: *grace}, *noStats
 }
 
-// readyCmd is the game container's readiness probe: it succeeds while the
-// readiness file exists, that is while the agent reports the process running.
+// readyCmd succeeds while the readiness file exists, that is while the agent
+// reports the process running. The game container's readiness probe dials
+// --ready-addr instead: an exec probe would carry the shim token.
 func readyCmd(args []string) error {
 	fs := flag.NewFlagSet("ready", flag.ExitOnError)
 	file := fs.String("file", "/pelican/run/ready", "readiness file")

@@ -410,6 +410,45 @@ func TestReadyListenerAcceptsAndCloses(t *testing.T) {
 	}
 }
 
+// A port the shim cannot listen on leaves it unready instead of failing.
+func TestReadyListenerPortTaken(t *testing.T) {
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	s := New(Options{ReadyAddr: taken.Addr().String(), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	s.setReadyListener(true)
+	if s.readyLn != nil {
+		t.Fatal("a listener on a port in use")
+	}
+	s.setReadyListener(false)
+}
+
+// flakyListener fails its first Accept with a transient error, then reports
+// itself closed.
+type flakyListener struct {
+	net.Listener
+	calls int
+}
+
+func (l *flakyListener) Accept() (net.Conn, error) {
+	l.calls++
+	if l.calls == 1 {
+		return nil, errors.New("accept: too many open files")
+	}
+	return nil, net.ErrClosed
+}
+
+// A transient Accept error does not end the accept loop; a closed listener does.
+func TestCloseAcceptedRetriesTransientErrors(t *testing.T) {
+	l := &flakyListener{}
+	closeAccepted(l)
+	if l.calls != 2 {
+		t.Fatalf("Accept called %d times, want a retry after the transient error", l.calls)
+	}
+}
+
 func TestStopSignal(t *testing.T) {
 	for in, want := range map[string]syscall.Signal{"SIGABRT": syscall.SIGABRT, "sigint": syscall.SIGINT, "C": syscall.SIGINT, "SIGTERM": syscall.SIGTERM, "SIGHUP": syscall.SIGKILL, "": syscall.SIGKILL} {
 		if got := StopSignal(in); got != want {
