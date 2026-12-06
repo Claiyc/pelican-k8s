@@ -90,7 +90,7 @@ func copySelf(dst string) error {
 	}
 	defer func() { _ = dir.Close() }()
 	name := filepath.Base(dst)
-	// A leftover copy is execute-only and cannot be reopened for writing.
+	// A leftover copy is read-only and cannot be reopened for writing.
 	if err := dir.Remove(name + ".tmp"); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
@@ -102,13 +102,12 @@ func copySelf(dst string) error {
 		out.Close()
 		return err
 	}
-	// Execute-only: the kernel makes a process non-dumpable from the moment it
-	// executes a file its user cannot read. The game container's readiness
-	// probe (shim ready) inherits the container environment with the shim
-	// token, and the game process runs as the same UID; non-dumpable, the
-	// probe's /proc/<pid>/environ and memory are closed to it from exec on, as
-	// are the shim's own before it clears the token (ARCHITECTURE.md 6.4).
-	if err := out.Chmod(0o111); err != nil {
+	// Readable: gVisor loads a binary by reading it and refuses an
+	// execute-only one. The token stays closed to the game process without
+	// it: no probe of the game container executes anything, and the shim,
+	// the only process with the token, is non-dumpable before it reads it
+	// and before any game process exists (ARCHITECTURE.md 6.4).
+	if err := out.Chmod(0o555); err != nil {
 		out.Close()
 		return err
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -319,12 +320,30 @@ func TestShutdownWithoutProcessIsImmediate(t *testing.T) {
 
 // The readiness file follows the state the agent pushes, and only while a
 // process runs.
+// The readiness file and the readiness listener follow the same state; the
+// game container's tcpSocket probe dials the listener.
 func TestReadyFile(t *testing.T) {
 	ready := filepath.Join(t.TempDir(), "ready")
-	c, _, _, _ := startWith(t, Options{Argv: []string{"/bin/sh", "-c", `read line; exit 0`}, ReadyFile: ready, PodUID: "pod-7"})
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := free.Addr().String()
+	_ = free.Close()
+	c, _, _, _ := startWith(t, Options{Argv: []string{"/bin/sh", "-c", `read line; exit 0`}, ReadyFile: ready, ReadyAddr: addr, PodUID: "pod-7"})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	exists := func() bool { _, err := os.Stat(ready); return err == nil }
+	exists := func() bool {
+		_, statErr := os.Stat(ready)
+		conn, dialErr := net.DialTimeout("tcp", addr, time.Second)
+		if dialErr == nil {
+			_ = conn.Close()
+		}
+		if (statErr == nil) != (dialErr == nil) {
+			t.Fatalf("readiness file (%v) and listener (%v) disagree", statErr, dialErr)
+		}
+		return statErr == nil
+	}
 
 	if err := c.State(ctx, "running"); err != nil {
 		t.Fatal(err)

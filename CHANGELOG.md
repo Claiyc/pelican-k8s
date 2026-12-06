@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+* Game pods start under gVisor: the shim is copied readable (mode 0555) and the game container's readiness probe dials the shim on port 8083 instead of executing `shim ready`, so no process but the non-dumpable shim carries the shim token.
+
 ## [2.5.0] - 2026-12-05
 
 ### What's Changed

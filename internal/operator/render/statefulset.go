@@ -365,7 +365,7 @@ func GamePodTemplate(in *Input) corev1.PodTemplateSpec {
 		)
 	}
 	agentAddr := fmt.Sprintf("%s:%d", names.AgentService(uuid), ShimPort)
-	gameCmd := []string{"/pelican/bin/shim", "run", "--agent", agentAddr, "--argv-file", ArgvFile, "--dir", ContainerHome, "--grace-period", fmt.Sprintf("%ds", gracePeriod(cls))}
+	gameCmd := []string{"/pelican/bin/shim", "run", "--agent", agentAddr, "--ready-addr", fmt.Sprintf(":%d", ReadyPort), "--argv-file", ArgvFile, "--dir", ContainerHome, "--grace-period", fmt.Sprintf("%ds", gracePeriod(cls))}
 	if in.TLS {
 		// Only the CA bundle: the agent's key never enters the game pod.
 		gameCmd = append(gameCmd, "--agent-ca", GameCAFile)
@@ -393,8 +393,11 @@ func GamePodTemplate(in *Input) corev1.PodTemplateSpec {
 		// addresses and the StatefulSet is OnDelete + Parallel, so an unready
 		// pod never blocks a recreate. There is no preStop hook: on SIGTERM
 		// the shim stops the process itself with the stop configuration.
+		// The probe dials the shim instead of executing anything: an exec
+		// probe runs with the container environment, which holds the shim
+		// token, and the game process has the same UID.
 		ReadinessProbe: &corev1.Probe{
-			ProbeHandler:     corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"/pelican/bin/shim", "ready"}}},
+			ProbeHandler:     corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt(ReadyPort)}},
 			PeriodSeconds:    5,
 			TimeoutSeconds:   3,
 			FailureThreshold: 1,
