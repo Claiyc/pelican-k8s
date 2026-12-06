@@ -1,6 +1,7 @@
 package render
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -174,8 +175,13 @@ func TestGameStatefulSet(t *testing.T) {
 	}
 	// Readiness tracks the game process; a stopped server must never be
 	// restarted or blocked for being unready.
-	if game.ReadinessProbe == nil || game.ReadinessProbe.Exec == nil || strings.Join(game.ReadinessProbe.Exec.Command, " ") != "/pelican/bin/shim ready" {
+	// No probe of the game container may execute anything: it would run
+	// with the shim token in its environment (ARCHITECTURE.md 6.4).
+	if game.ReadinessProbe == nil || game.ReadinessProbe.Exec != nil || game.ReadinessProbe.TCPSocket == nil || game.ReadinessProbe.TCPSocket.Port.IntValue() != ReadyPort {
 		t.Fatalf("readiness probe %+v", game.ReadinessProbe)
+	}
+	if !strings.Contains(strings.Join(game.Command, " "), fmt.Sprintf("--ready-addr :%d", ReadyPort)) {
+		t.Fatalf("the shim does not listen for the readiness probe: %v", game.Command)
 	}
 	if game.LivenessProbe != nil || game.StartupProbe != nil {
 		t.Fatal("the game container must not have a liveness or startup probe: a stopped server would be restarted")

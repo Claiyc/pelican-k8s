@@ -48,8 +48,13 @@ type Options struct {
 	// is read on every dial, so a renewed bundle needs no restart.
 	AgentCA string
 	// ReadyFile is present exactly while the agent reports the process as
-	// running; the container's readiness probe checks it. Empty disables it.
+	// running. Empty disables it.
 	ReadyFile string
+	// ReadyAddr is a TCP address the shim listens on exactly while ReadyFile
+	// would be present; the game container's tcpSocket readiness probe dials
+	// it. An exec probe would run with the container environment, which holds
+	// the shim token. Empty disables it.
+	ReadyAddr string
 	// GracePeriod is the pod's termination grace period. On SIGTERM the shim
 	// applies the stop configuration and sends SIGTERM to the process group
 	// TermLead before the grace period ends, then SIGKILL after KillGrace.
@@ -105,6 +110,8 @@ type Supervisor struct {
 	conns map[*conn]struct{}
 
 	childExit chan childExit
+	readyMu   sync.Mutex
+	readyLn   net.Listener
 	// spawnMu makes "spawn the child and record its pid" atomic towards the
 	// reaper, which must know the supervised pid before it may reap it.
 	spawnMu sync.Mutex
@@ -270,8 +277,10 @@ func StopSignal(value string) unix.Signal {
 	}
 }
 
-// setReady creates or removes the readiness file.
+// setReady creates or removes the readiness file and opens or closes the
+// readiness listener.
 func (s *Supervisor) setReady(ready bool) {
+	s.setReadyListener(ready)
 	if s.o.ReadyFile == "" {
 		return
 	}
@@ -284,6 +293,30 @@ func (s *Supervisor) setReady(ready bool) {
 	if err := os.Remove(s.o.ReadyFile); err != nil && !errors.Is(err, os.ErrNotExist) {
 		s.log.Warn("cannot remove the readiness file", "path", s.o.ReadyFile, "error", err)
 	}
+}
+
+// setReadyListener listens on ReadyAddr while ready. Nothing is ever read
+// from it: the probe only needs the connection to be accepted by the kernel.
+func (s *Supervisor) setReadyListener(ready bool) {
+	if s.o.ReadyAddr == "" {
+		return
+	}
+	s.readyMu.Lock()
+	defer s.readyMu.Unlock()
+	if ready == (s.readyLn != nil) {
+		return
+	}
+	if !ready {
+		_ = s.readyLn.Close()
+		s.readyLn = nil
+		return
+	}
+	ln, err := net.Listen("tcp", s.o.ReadyAddr)
+	if err != nil {
+		s.log.Warn("cannot open the readiness listener", "addr", s.o.ReadyAddr, "error", err)
+		return
+	}
+	s.readyLn = ln
 }
 
 // updateReady keeps the readiness file in line with the agent's state: present

@@ -125,10 +125,10 @@ default) that includes every port of other servers' game pods, and
 `inClusterEgress.additional` adds the configured destinations; turn the first
 off when servers must not reach each other. Every connection to the shim port
 must answer a challenge keyed
-with the shim token. The shim binary is execute-only, so the shim and the
-readiness probe that runs it, both of which carry the token in their
-environment, are non-dumpable from exec on; the shim removes the token from the
-game's environment. The game process cannot read the token and cannot pose as
+with the shim token. Only the shim carries the token in its environment, and it
+makes itself non-dumpable before it reads the token and before it starts the
+game; the readiness probe connects to the shim instead of executing anything in
+the container, and the shim removes the token from the game's environment. The game process cannot read the token and cannot pose as
 the shim: process state, stats and exit codes come
 from the shim. It cannot reach the gateway, the operator, its agent's Wings API
 or SFTP server, other servers' agents, the Panel, the Kubernetes API, the agent

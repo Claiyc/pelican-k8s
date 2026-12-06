@@ -22,10 +22,13 @@ import (
 
 // Well-known ports and paths shared by the components.
 const (
-	AgentPort      = 8080
-	SFTPPort       = 2022
-	GatewayPort    = 8081
-	ShimPort       = 8082
+	AgentPort   = 8080
+	SFTPPort    = 2022
+	GatewayPort = 8081
+	ShimPort    = 8082
+	// ReadyPort is where the game container's shim listens while the game
+	// process runs, for the tcpSocket readiness probe.
+	ReadyPort      = 8083
 	ArgvFile       = "/pelican/etc/argv"
 	PasswdFile     = "/pelican/etc/passwd" //nolint:gosec // a file path, not a credential
 	GroupFile      = "/pelican/etc/group"
