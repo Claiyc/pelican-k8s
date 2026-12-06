@@ -223,9 +223,44 @@ with a clear message otherwise.
 | `suspendScalesToZero` | false | Run no agent pod for a suspended server (it never has a game pod) |
 | `terminationGracePeriodSeconds` | 660 | Must exceed Wings' 10-minute stop wait |
 | `nodeSelector` / `tolerations` | | Applied to game pods, agent pods and install Jobs |
-| `runtimeClassName` | | RuntimeClass of game pods, agent pods and install Jobs, for example a sandboxed runtime such as gVisor that puts a user-space kernel between the egg's code and the node. The RuntimeClass must exist and its handler must be installed on every node the class's pods can run on. A change gives each server new pods once the process is offline |
+| `runtimeClassName` | | RuntimeClass of game pods, agent pods and install Jobs, for example a sandboxed runtime such as gVisor that puts a user-space kernel between the egg's code and the node. See [Sandboxed runtimes](#sandboxed-runtimes). A change gives each server new pods once the process is offline |
 | `priorityClassName` | | Priority class of game pods |
 | `agentPriorityClassName` | `pelican-agent` | Priority class of agent pods. It must rank above the game pods', so an agent that follows its game pod to a full node can preempt lower-priority pods there when evicting some of them makes room for it; it stays `Pending` when no such set of pods exists, or when the class's `preemptionPolicy` is `Never` (chart `agentPriorityClass.preemptionPolicy`) and the node is full |
+
+### Sandboxed runtimes
+
+`runtimeClassName` names a Kubernetes
+[RuntimeClass](https://kubernetes.io/docs/concepts/containers/runtime-class/).
+For gVisor with containerd's `runsc` handler:
+
+```yaml
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: gvisor
+handler: runsc
+scheduling:
+  nodeSelector:
+    sandbox.example.com/gvisor: "true"   # a label on the nodes that have the handler
+overhead:
+  podFixed:
+    cpu: 100m
+    memory: 64Mi
+```
+
+- Kubernetes adds the RuntimeClass's `scheduling` to every pod that names it,
+  so the pods only land on nodes that have the handler. Without it, the
+  handler must be installed on every node the class's pods can run on: a pod
+  on a node without it stays in `ContainerCreating`.
+- `overhead` counts towards node capacity and ResourceQuotas for every pod.
+  A running server has two pods, the game pod and the agent pod, so it pays
+  the overhead twice.
+- If the RuntimeClass does not exist, the API server rejects the pods. The
+  game and agent StatefulSets then show `FailedCreate` events, and an install
+  Job creates no pod and fails at `install.activeDeadlineSeconds`.
+- The pods' `RuntimeDefault` seccomp profile is applied inside a gVisor sandbox
+  only when `runsc` runs with `--oci-seccomp`. The sandbox is the stronger
+  boundary either way.
 
 ## Multiple classes
 

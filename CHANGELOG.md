@@ -6,8 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+* `runtimeClassName` on `GameServerClass` (chart `defaultClass.spec.runtimeClassName`), applied to game pods, agent pods and install Jobs, for a sandboxed runtime such as gVisor.
+
 ### Fixed
-* Game pods start under gVisor: the shim is copied readable (mode 0555) and the game container's readiness probe dials the shim on port 8083 instead of executing `shim ready`, so no process but the non-dumpable shim carries the shim token.
+* Game pods start under gVisor: the shim is copied readable (mode 0555) and the game container's readiness probe dials the shim on port 8083 (or the next port no allocation uses) instead of executing `shim ready`, so no process but the non-dumpable shim carries the shim token. The game pod template changes, so every server gets a new game pod once its process is offline after the upgrade.
 
 ## [2.5.0] - 2026-12-05
 
