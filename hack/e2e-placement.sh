@@ -142,6 +142,39 @@ YAML
   fi
   kubectl logs gvisor-smoke | tee /dev/stderr | grep -q gVisor
   kubectl delete pod gvisor-smoke --wait=false
+
+  # Where the node puts a sandbox's memory: a pod limited to 64 MiB fills
+  # 96 MiB, and the sandbox processes' cgroups and their memory.max are
+  # printed. Diagnostics only: it does not fail the run.
+  log "gVisor memory limit on the node (diagnostics)"
+  kubectl apply -f - <<YAML
+apiVersion: v1
+kind: Pod
+metadata: {name: gvisor-mem}
+spec:
+  runtimeClassName: gvisor
+  restartPolicy: Never
+  containers:
+    - name: c
+      image: $SMOKE_IMAGE
+      command: [sh, -c, 'sleep 5; if dd if=/dev/urandom of=/dev/null bs=96M count=1 iflag=fullblock 2>/dev/null; then echo "96M ok"; else echo "96M failed"; fi; sleep 20']
+      resources: {limits: {memory: 64Mi}, requests: {memory: 64Mi}}
+YAML
+  kubectl wait --for=condition=Ready pod/gvisor-mem --timeout=2m || true
+  node=$(kubectl get pod gvisor-mem -o jsonpath='{.spec.nodeName}')
+  uid=$(kubectl get pod gvisor-mem -o jsonpath='{.metadata.uid}')
+  docker exec "$node" sh -c '
+    u=$(echo "$1" | tr - _)
+    for d in $(find /sys/fs/cgroup -type d \( -name "*pod$u*" -o -name "*pod$1*" \) 2>/dev/null); do
+      echo "cgroup $d: memory.max=$(cat $d/memory.max 2>/dev/null) memory.current=$(cat $d/memory.current 2>/dev/null) procs=$(cat $d/cgroup.procs 2>/dev/null | tr "\n" " ")"
+    done
+    for p in $(pgrep -f "runsc-sandbox|runsc-gofer|gvisor_sentry" 2>/dev/null); do
+      echo "process $p $(tr "\0" " " < /proc/$p/cmdline | cut -c1-80): $(cat /proc/$p/cgroup)"
+    done' _ "$uid" || true
+  sleep 15
+  kubectl logs gvisor-mem || true
+  kubectl get pod gvisor-mem -o jsonpath='{.status.phase} {.status.containerStatuses[0].state} {.status.containerStatuses[0].lastState}{"\n"}' || true
+  kubectl delete pod gvisor-mem --wait=false
 fi
 
 log "build and load images ($TAG)"
