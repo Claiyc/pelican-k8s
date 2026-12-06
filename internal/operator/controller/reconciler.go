@@ -174,7 +174,7 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 
-	err := r.reconcile(s)
+	err := r.reconcile(s) //nolint:contextcheck // the scope carries the reconcile context, as for every other step
 	if errors.Is(err, errExposureBlocked) {
 		err = nil
 	} else if err != nil {

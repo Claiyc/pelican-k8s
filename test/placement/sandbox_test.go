@@ -161,19 +161,7 @@ func TestSandboxRuntime(t *testing.T) {
 	e := load(t)
 	requireGVisor(t, e)
 	s := e.newServer(t, serverOpts{})
-
-	jobs := &batchv1.JobList{}
-	if err := e.c.List(context.Background(), jobs, client.InNamespace(serversNS), client.MatchingLabels{v1alpha1.LabelServerUUID: s.uuid}); err != nil {
-		t.Fatal(err)
-	}
-	if len(jobs.Items) == 0 {
-		t.Fatal("no install Job left to inspect")
-	}
-	for _, j := range jobs.Items {
-		if rc := j.Spec.Template.Spec.RuntimeClassName; rc == nil || *rc != "gvisor" {
-			t.Errorf("install Job %s: runtimeClassName %v", j.Name, rc)
-		}
-	}
+	e.requireInstallRuntimeClass(t, s.uuid)
 
 	agent := s.waitAgent()
 	c := e.console(t, s.uuid)
@@ -186,9 +174,45 @@ func TestSandboxRuntime(t *testing.T) {
 			t.Errorf("pod %s: runtimeClassName %v", p.Name, rc)
 		}
 	}
-	// The debug container runs in the pod's sandbox, on the same kernel as
-	// the game. Under gVisor that kernel is the sentry, which reports its own
-	// release, not the node's.
+	e.requireSandboxKernel(t, game)
+	// The egg's done line, read from the console the gateway relays.
+	c.waitOutput("Server ready", false)
+
+	t.Logf("cgroup files seen by the game process:\n%s", e.debugRun(t, game, findProcs+cgroupReport))
+	// Give the shim a few stats samples before reading what Wings reports.
+	time.Sleep(15 * time.Second)
+	s.requireMemoryReported()
+
+	s.power("stop")
+	s.waitGamePodGone()
+	if got := s.lines("/stops"); got != 1 {
+		t.Fatalf("stops %d", got)
+	}
+}
+
+// requireInstallRuntimeClass checks that the server's install Jobs carry the
+// gvisor RuntimeClass.
+func (e *env) requireInstallRuntimeClass(t *testing.T, uuid string) {
+	t.Helper()
+	jobs := &batchv1.JobList{}
+	if err := e.c.List(context.Background(), jobs, client.InNamespace(serversNS), client.MatchingLabels{v1alpha1.LabelServerUUID: uuid}); err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs.Items) == 0 {
+		t.Fatal("no install Job left to inspect")
+	}
+	for _, j := range jobs.Items {
+		if rc := j.Spec.Template.Spec.RuntimeClassName; rc == nil || *rc != "gvisor" {
+			t.Errorf("install Job %s: runtimeClassName %v", j.Name, rc)
+		}
+	}
+}
+
+// requireSandboxKernel checks that the game pod does not run on the node's
+// kernel. The debug container runs in the pod's sandbox, on the same kernel as
+// the game; under gVisor that is the sentry, which reports its own release.
+func (e *env) requireSandboxKernel(t *testing.T, game *corev1.Pod) {
+	t.Helper()
 	node := &corev1.Node{}
 	if err := e.c.Get(context.Background(), client.ObjectKey{Name: game.Spec.NodeName}, node); err != nil {
 		t.Fatal(err)
@@ -198,19 +222,17 @@ func TestSandboxRuntime(t *testing.T) {
 	if release, _, _ := strings.Cut(kernel, "\n"); strings.TrimSpace(release) == node.Status.NodeInfo.KernelVersion {
 		t.Fatalf("the game pod runs on the node's kernel %s, not in a sandbox", release)
 	}
-	// The egg's done line, read from the console the gateway relays.
-	c.waitOutput("Server ready", false)
+}
 
-	t.Logf("cgroup files seen by the game process:\n%s", e.debugRun(t, game, findProcs+cgroupReport))
-	// Give the shim a few stats samples before reading what Wings reports.
-	time.Sleep(15 * time.Second)
-	// gVisor gives the container no cgroup: the shim samples /proc, so Wings
-	// still reports the game's memory.
-	code, out := e.do(t, http.MethodGet, e.gateway, "/api/servers/"+s.uuid, "", nil)
+// requireMemoryReported checks that Wings reports the game's memory. gVisor
+// gives the container no cgroup, so the shim samples /proc.
+func (s *server) requireMemoryReported() {
+	s.t.Helper()
+	code, out := s.e.do(s.t, http.MethodGet, s.e.gateway, "/api/servers/"+s.uuid, "", nil)
 	if code != http.StatusOK {
-		t.Fatalf("server details: %d %s", code, truncate(out, 500))
+		s.t.Fatalf("server details: %d %s", code, truncate(out, 500))
 	}
-	t.Logf("server details with utilization: %s", truncate(out, 2000))
+	s.t.Logf("server details with utilization: %s", truncate(out, 2000))
 	var details struct {
 		Utilization struct {
 			MemoryBytes      uint64 `json:"memory_bytes"`
@@ -218,16 +240,10 @@ func TestSandboxRuntime(t *testing.T) {
 		} `json:"utilization"`
 	}
 	if err := json.Unmarshal([]byte(out), &details); err != nil {
-		t.Fatal(err)
+		s.t.Fatal(err)
 	}
 	if details.Utilization.MemoryBytes == 0 || details.Utilization.MemoryLimitBytes == 0 {
-		t.Errorf("Wings reports memory %d of %d bytes under gVisor", details.Utilization.MemoryBytes, details.Utilization.MemoryLimitBytes)
-	}
-
-	s.power("stop")
-	s.waitGamePodGone()
-	if got := s.lines("/stops"); got != 1 {
-		t.Fatalf("stops %d", got)
+		s.t.Errorf("Wings reports memory %d of %d bytes under gVisor", details.Utilization.MemoryBytes, details.Utilization.MemoryLimitBytes)
 	}
 }
 
@@ -265,23 +281,60 @@ func gameMemory(p *corev1.Pod) (spec, applied string) {
 // kubelet resizes it in place. Under gVisor it either does too, or reports the
 // resize as failed, and the operator gives the server a new game pod with the
 // new limit once its process is offline (ResizePending reason ResizeError).
+// Either way the game must then be able to use memory above the old limit;
+// under gVisor, whose sandbox may keep its memory size from boot, that is
+// logged rather than asserted until it is known.
 func TestResizeInPlace(t *testing.T) {
 	e := load(t)
 	s := e.newServer(t, serverOpts{})
 	s.waitAgent()
+	c := e.console(t, s.uuid)
+	c.auth()
+	c.waitFor("auth success")
 	s.power("start")
 	game := s.waitRunning()
 	before, _ := gameMemory(game)
-	meminfo := func(p *corev1.Pod) string {
-		return strings.TrimSpace(e.debugRun(t, p, `grep MemTotal /proc/meminfo`))
-	}
 	if e.runtime == "gvisor" {
-		t.Logf("before: limit %s, inside the sandbox %s", before, meminfo(game))
+		t.Logf("before: limit %s, inside the sandbox %s", before, e.memTotal(t, game))
 	}
 
 	s.setMemoryLimit(256)
+	outcome := s.waitResize(game, before)
+	t.Logf("runtime %s: resize %s", e.runtime, outcome)
+	if outcome != "in place" {
+		if e.runtime == "runc" {
+			t.Fatal("runc resizes in place")
+		}
+		s.recreateForResize(before)
+		c = e.console(t, s.uuid)
+		c.auth()
+		c.waitFor("auth success")
+	}
+	if e.runtime == "gvisor" {
+		t.Logf("after: inside the sandbox %s", e.memTotal(t, s.gamePod()))
+	}
+	// 180 MiB is above the old limit (128 MiB and overhead) and below the new
+	// one (256 MiB and overhead).
+	c.send("send command", "alloc 180")
+	got := c.waitOutput("alloc 180 ", true)
+	t.Logf("runtime %s: %q", e.runtime, got)
+	if e.runtime == "runc" && !strings.Contains(got, "ok") {
+		t.Fatalf("the game cannot use the raised limit: %q", got)
+	}
+}
+
+// memTotal returns MemTotal as the pod's sandbox reports it.
+func (e *env) memTotal(t *testing.T, p *corev1.Pod) string {
+	t.Helper()
+	return strings.TrimSpace(e.debugRun(t, p, `grep MemTotal /proc/meminfo`))
+}
+
+// waitResize waits until the raised limit is applied to the running game pod
+// ("in place") or the kubelet reports the resize as failed.
+func (s *server) waitResize(game *corev1.Pod, before string) string {
+	s.t.Helper()
 	var outcome string
-	waitFor(t, 3*time.Minute, "the new limit applied or the resize failed", func() (bool, string) {
+	waitFor(s.t, 3*time.Minute, "the new limit applied or the resize failed", func() (bool, string) {
 		p := s.gamePod()
 		if p == nil || p.UID != game.UID {
 			return false, "the game pod changed"
@@ -297,26 +350,21 @@ func TestResizeInPlace(t *testing.T) {
 		}
 		return false, fmt.Sprintf("spec %s, applied %s (was %s)", spec, applied, before)
 	})
-	t.Logf("runtime %s: resize %s", e.runtime, outcome)
-	if outcome == "in place" {
-		if e.runtime == "gvisor" {
-			t.Logf("after: inside the sandbox %s", meminfo(s.gamePod()))
-		}
-		return
-	}
-	if e.runtime == "runc" {
-		t.Fatal("runc resizes in place")
-	}
+	return outcome
+}
+
+// recreateForResize checks that a failed resize asked for a new game pod, and
+// that the pod created after a stop and start carries the new limit.
+func (s *server) recreateForResize(before string) {
+	s.t.Helper()
 	if c := s.condition(v1alpha1.ConditionRecreatePending); c == nil || c.Status != metav1.ConditionTrue {
-		t.Fatalf("a failed resize must ask for a new game pod: RecreatePending %+v", c)
+		s.t.Fatalf("a failed resize must ask for a new game pod: RecreatePending %+v", c)
 	}
-	// The new pod comes once the process is offline.
 	s.power("stop")
 	s.waitGamePodGone()
 	s.power("start")
-	fresh := s.waitRunning()
-	if spec, _ := gameMemory(fresh); spec == before {
-		t.Fatalf("the new game pod still has the old limit %s", spec)
+	if spec, _ := gameMemory(s.waitRunning()); spec == before {
+		s.t.Fatalf("the new game pod still has the old limit %s", spec)
 	}
 }
 
@@ -334,8 +382,9 @@ func TestRuntimePerformance(t *testing.T) {
 	report := e.debugRun(t, game, findProcs+`
 d=/proc/$game/root/home/container
 [ -d "$d" ] || { echo "the game's volume is not visible"; exit 0; }
-# Milliseconds since the epoch, or whole seconds where date has no %N.
-case "$(date +%N)" in *N*) now() { echo $(( $(date +%s) * 1000 )); } ;; *) now() { echo $(( $(date +%s%N) / 1000000 )); } ;; esac
+# Milliseconds of uptime, from /proc/uptime in hundredths of a second.
+# A leading zero in the fraction would make it octal.
+now() { read -r up _ < /proc/uptime; f=${up#*.}; echo $(( ${up%.*} * 1000 + ${f#0} * 10 )); }
 t() { label=$1; shift; s=$(now); "$@" >/dev/null 2>&1; e=$(now); echo "$label: $(( e - s )) ms"; }
 t "write 128 MiB to the volume, fsync" dd if=/dev/zero of="$d/perf" bs=1M count=128 conv=fsync
 t "read 128 MiB from the volume" dd if="$d/perf" of=/dev/null bs=1M
