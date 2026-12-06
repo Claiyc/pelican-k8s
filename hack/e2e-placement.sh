@@ -9,6 +9,7 @@
 #   KEEP=1 hack/e2e-placement.sh          # keep the cluster afterwards
 #   RUN=TestDrain hack/e2e-placement.sh   # one scenario
 #   TLS=false hack/e2e-placement.sh       # without tls.enabled (on by default here)
+#   RUNTIME=gvisor hack/e2e-placement.sh  # game pods, agent pods and install Jobs under gVisor
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -17,12 +18,21 @@ KIND_IMAGE=${KIND_IMAGE:-kindest/node:v1.36.4}
 TAG=${TAG:-placement}
 KIND=${KIND:-kind}
 RUN=${RUN:-.}
+# runc (the node default) or gvisor: with gvisor the workers get runsc from a
+# pinned gVisor release, a RuntimeClass "gvisor" points at it and the default
+# class uses it (docs/classes.md, "Sandboxed runtimes").
+RUNTIME=${RUNTIME:-runc}
+GVISOR_RELEASE=20261130.0
+# The install image of test/placement, already pulled from a registry there.
+SMOKE_IMAGE=busybox:1.37.0@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e
+GVISOR_SHA512=8f8f9763dc3dc7df0962ad1cd694d06542154f9b56bfc5d385d94efb698a55e5bef9835841840f173725c3a8f029c33d786f6902225dbd05edeb5984fa2c2a55
 TOKEN_ID=placement
 TOKEN=placement-$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')
 EGG=pelican-k8s/placement-egg:$TAG
 # The host directory the workers share, and the kind config that mounts it.
 SHARED=$(mktemp -d)
 KIND_CONFIG=$(mktemp)
+GVISOR_DIR=
 export KUBECONFIG=${KUBECONFIG:-$HOME/.kube/kind-$CLUSTER}
 
 PHASE=
@@ -40,19 +50,64 @@ cleanup() {
     kubectl -n pelican-system logs deploy/pelican-k8s-operator --tail=150 2>/dev/null || true
     kubectl -n pelican logs deploy/fakepanel --tail=40 2>/dev/null || true
     kubectl -n local-path-storage logs deploy/local-path-provisioner --tail=40 2>/dev/null || true
+    if [[ "$RUNTIME" == gvisor ]]; then
+      for n in $("$KIND" get nodes --name "$CLUSTER" 2>/dev/null); do
+        echo "--- $n: containerd and runsc"
+        docker exec "$n" sh -c 'journalctl -u containerd --no-pager 2>/dev/null | grep -iE "runsc|error" | tail -20
+          for f in $(ls -t /var/log/runsc/*/* 2>/dev/null | head -8); do echo "== $f"; grep -iE "warn|error|fatal|panic" "$f" | tail -15; done' 2>/dev/null || true
+      done
+    fi
   fi
   [[ -n "${PF_PIDS:-}" ]] && kill $PF_PIDS 2>/dev/null || true
   pkill -f "port-forward svc/pelican-k8s-gateway" 2>/dev/null || true
   pkill -f "port-forward svc/fakepanel" 2>/dev/null || true
   if [[ "${KEEP:-0}" != 1 ]]; then "$KIND" delete cluster --name "$CLUSTER" >/dev/null 2>&1 || true; fi
   rm -f "$KIND_CONFIG"
+  [[ -n "$GVISOR_DIR" ]] && rm -rf "$GVISOR_DIR"
   exit $rc
 }
 trap cleanup EXIT
 
-log "kind cluster $CLUSTER ($KIND_IMAGE, three workers)"
-"$KIND" delete cluster --name "$CLUSTER" >/dev/null 2>&1 || true
 sed "s|SHARED_DIR|$SHARED|" hack/kind-placement.yaml >"$KIND_CONFIG"
+case "$RUNTIME" in
+  runc) ;;
+  gvisor)
+    log "gVisor $GVISOR_RELEASE for the workers"
+    GVISOR_DIR=$(mktemp -d)
+    curl -fsSL -o "$GVISOR_DIR/gvisor.tar.bz2" "https://storage.googleapis.com/gvisor/releases/release/$GVISOR_RELEASE/x86_64/gvisor.tar.bz2"
+    echo "$GVISOR_SHA512  $GVISOR_DIR/gvisor.tar.bz2" | sha512sum -c -
+    tar -xjf "$GVISOR_DIR/gvisor.tar.bz2" -C "$GVISOR_DIR" runsc containerd-shim-runsc-v1
+    # kind's containerd puts pods in systemd cgroups (SystemdCgroup = true);
+    # runsc must read the cgroup paths kubelet passes the same way. Debug logs
+    # stay on the node for the failure diagnostics.
+    cat >"$GVISOR_DIR/runsc.toml" <<'TOML'
+[runsc_config]
+  systemd-cgroup = "true"
+  debug = "true"
+  debug-log = "/var/log/runsc/%ID%/"
+TOML
+    # Every worker mounts the binaries and the runsc config; containerd learns
+    # the runsc handler from the patch (kind's config is format version 2).
+    awk -v d="$GVISOR_DIR" '{ print } /containerPath: \/var\/local-path-shared/ {
+      print "      - hostPath: " d "/runsc"; print "        containerPath: /usr/local/bin/runsc"; print "        readOnly: true"
+      print "      - hostPath: " d "/containerd-shim-runsc-v1"; print "        containerPath: /usr/local/bin/containerd-shim-runsc-v1"; print "        readOnly: true"
+      print "      - hostPath: " d "/runsc.toml"; print "        containerPath: /etc/containerd/runsc.toml"; print "        readOnly: true"
+    }' "$KIND_CONFIG" >"$KIND_CONFIG.new" && mv "$KIND_CONFIG.new" "$KIND_CONFIG"
+    cat >>"$KIND_CONFIG" <<'YAML'
+containerdConfigPatches:
+  - |-
+    [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runsc]
+      runtime_type = "io.containerd.runsc.v1"
+    [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runsc.options]
+      TypeUrl = "io.containerd.runsc.v1.options"
+      ConfigPath = "/etc/containerd/runsc.toml"
+YAML
+    ;;
+  *) echo "RUNTIME must be runc or gvisor, not $RUNTIME" >&2; exit 2 ;;
+esac
+
+log "kind cluster $CLUSTER ($KIND_IMAGE, three workers, runtime $RUNTIME)"
+"$KIND" delete cluster --name "$CLUSTER" >/dev/null 2>&1 || true
 "$KIND" create cluster --name "$CLUSTER" --image "$KIND_IMAGE" --config "$KIND_CONFIG" --wait 180s
 kubectl get nodes -o wide
 
@@ -63,6 +118,25 @@ kubectl -n local-path-storage patch configmap local-path-config --type merge \
   -p '{"data":{"config.json":"{\"sharedFileSystemPath\":\"/var/local-path-shared\"}"}}'
 kubectl -n local-path-storage rollout restart deploy/local-path-provisioner
 kubectl -n local-path-storage rollout status deploy/local-path-provisioner --timeout=2m
+
+if [[ "$RUNTIME" == gvisor ]]; then
+  log "RuntimeClass gvisor and a smoke pod"
+  kubectl apply -f - <<YAML
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata: {name: gvisor}
+handler: runsc
+YAML
+  # Fails fast, before the images are built, when runsc does not start pods.
+  # gVisor's kernel log begins with "Starting gVisor...".
+  kubectl run gvisor-smoke --restart=Never --image="$SMOKE_IMAGE" --overrides='{"apiVersion":"v1","spec":{"runtimeClassName":"gvisor"}}' -- dmesg
+  if ! kubectl wait --for=jsonpath='{.status.phase}'=Succeeded pod/gvisor-smoke --timeout=3m; then
+    kubectl describe pod gvisor-smoke || true
+    exit 1
+  fi
+  kubectl logs gvisor-smoke | tee /dev/stderr | grep -q gVisor
+  kubectl delete pod gvisor-smoke --wait=false
+fi
 
 log "build and load images ($TAG)"
 for c in shim agent gateway operator; do
@@ -114,6 +188,7 @@ CHART_ARGS=(
   --set tls.enabled="${TLS:-true}"
   --set gateway.logLevel=debug --set operator.logLevel=debug
 )
+[[ "$RUNTIME" == gvisor ]] && CHART_ARGS+=(--set defaultClass.spec.runtimeClassName=gvisor)
 helm install pelican-k8s charts/pelican-k8s -n pelican-system --create-namespace "${CHART_ARGS[@]}" --wait --timeout 5m >/dev/null # NOSONAR: as above
 kubectl -n pelican-system rollout status deploy/pelican-k8s-gateway --timeout=3m
 kubectl -n pelican-system rollout status deploy/pelican-k8s-operator --timeout=3m
@@ -126,7 +201,7 @@ forward pelican-system svc/pelican-k8s-gateway 18080:8080 & PF_PIDS="$!"
 forward pelican svc/fakepanel 18090:80 & PF_PIDS="$PF_PIDS $!"
 for i in $(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:18080/healthz && curl -sf -o /dev/null http://127.0.0.1:18090/healthz && break; sleep 1; done
 PELICAN_PLACEMENT_GATEWAY=http://127.0.0.1:18080 PELICAN_PLACEMENT_TOKEN="$TOKEN" \
-  PELICAN_PLACEMENT_PANEL=http://127.0.0.1:18090 PELICAN_PLACEMENT_EGG="$EGG" \
+  PELICAN_PLACEMENT_PANEL=http://127.0.0.1:18090 PELICAN_PLACEMENT_EGG="$EGG" PELICAN_PLACEMENT_RUNTIME="$RUNTIME" \
   go test -count=1 -tags placement ./test/placement -v -timeout 75m -run "$RUN"
 
 log "PASS"

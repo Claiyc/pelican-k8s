@@ -11,6 +11,7 @@
 //	PELICAN_PLACEMENT_TOKEN    node daemon token
 //	PELICAN_PLACEMENT_PANEL    http://127.0.0.1:18090 (the fake Panel)
 //	PELICAN_PLACEMENT_EGG      the egg image (test/placement/egg)
+//	PELICAN_PLACEMENT_RUNTIME  runc (default) or gvisor (sandbox_test.go)
 //
 //	go test -tags placement ./test/placement -v -timeout 60m
 package placement
@@ -58,6 +59,7 @@ const (
 
 type env struct {
 	gateway, token, panel, egg string
+	runtime                    string
 	http                       *http.Client
 	c                          client.Client
 	cs                         kubernetes.Interface
@@ -76,11 +78,15 @@ func load(t *testing.T) *env {
 		token:   os.Getenv("PELICAN_PLACEMENT_TOKEN"),
 		panel:   strings.TrimSuffix(os.Getenv("PELICAN_PLACEMENT_PANEL"), "/"),
 		egg:     os.Getenv("PELICAN_PLACEMENT_EGG"),
+		runtime: os.Getenv("PELICAN_PLACEMENT_RUNTIME"),
 		http:    &http.Client{Timeout: 60 * time.Second},
 		port:    30600,
 	}
 	if e.gateway == "" || e.token == "" || e.panel == "" || e.egg == "" {
 		t.Skip("PELICAN_PLACEMENT_* not set")
+	}
+	if e.runtime == "" {
+		e.runtime = "runc"
 	}
 	cfg, err := config.GetConfig()
 	if err != nil {
@@ -172,6 +178,11 @@ type server struct {
 type serverOpts struct {
 	allocationIP string
 	crash        bool
+	// oom makes the game allocate memory until it is killed (egg/game.sh).
+	oom bool
+	// crashDetection turns on Wings' crash handler, which reports the exit
+	// code and the OOM flag on the console.
+	crashDetection bool
 }
 
 func (e *env) newServer(t *testing.T, o serverOpts) *server {
@@ -191,7 +202,7 @@ func (e *env) newServer(t *testing.T, o serverOpts) *server {
 		},
 		"invocation":              "/game.sh",
 		"skip_egg_scripts":        false,
-		"crash_detection_enabled": false,
+		"crash_detection_enabled": o.crashDetection,
 		"build":                   map[string]any{"memory_limit": 128, "swap": 0, "io_weight": 500, "cpu_limit": 0, "threads": nil, "disk_space": 512, "oom_killer": true},
 		"container":               map[string]any{"image": "~" + e.egg, "requires_rebuild": false}, // never pull: the egg exists only on the nodes
 		"allocations":             map[string]any{"force_outgoing_ip": false, "default": map[string]any{"ip": ip, "port": e.port}, "mappings": map[string][]int{ip: {e.port}}},
@@ -229,6 +240,9 @@ func (e *env) newServer(t *testing.T, o serverOpts) *server {
 	})
 	if o.crash {
 		s.writeFile("/crash", "1")
+	}
+	if o.oom {
+		s.writeFile("/oom", "1")
 	}
 	return s
 }

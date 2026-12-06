@@ -2,13 +2,20 @@
 # The "game" of the live placement suite. Every start appends a line to
 # /home/container/starts and writes its PID to /home/container/pid; the stop
 # command appends a line to /home/container/stops. With /home/container/crash
-# present it exits with code 3 right after starting.
+# present it exits with code 3 right after starting; with /home/container/oom
+# present it becomes a process that allocates memory until it is killed.
 d=/home/container
 echo "$$" >> "$d/starts"
 echo "$$" > "$d/pid"
 if [ -f "$d/crash" ]; then
   echo "crashing on request"
   exit 3
+fi
+if [ -f "$d/oom" ]; then
+  echo "allocating"
+  # tail buffers a file without newlines whole: unbounded memory, in the
+  # process the shim started.
+  exec tail /dev/zero
 fi
 echo "Server ready"
 while true; do
