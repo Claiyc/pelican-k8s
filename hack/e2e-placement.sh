@@ -157,29 +157,21 @@ spec:
   containers:
     - name: c
       image: $SMOKE_IMAGE
-      command: [sh, -c, 'sleep 5; echo "filling 96M"; if dd if=/dev/urandom of=/dev/null bs=96M count=1 iflag=fullblock 2>/dev/null; then echo "96M ok"; else echo "96M failed"; fi; sleep 60']
+      command: [sh, -c, 'sleep 5; if dd if=/dev/urandom of=/dev/null bs=96M count=1 iflag=fullblock 2>/dev/null; then echo "96M ok"; else echo "96M failed"; fi; sleep 20']
       resources: {limits: {memory: 64Mi}, requests: {memory: 64Mi}}
 YAML
   kubectl wait --for=condition=Ready pod/gvisor-mem --timeout=2m || true
   node=$(kubectl get pod gvisor-mem -o jsonpath='{.spec.nodeName}')
   uid=$(kubectl get pod gvisor-mem -o jsonpath='{.metadata.uid}')
-  # Samples over 30 s, while the pod fills its buffer: the limits and usage,
-  # swap included, of the pod's cgroup and of the cgroups of the sandbox
-  # processes, and the node's swap.
   docker exec "$node" sh -c '
-    echo "node swap:"; cat /proc/swaps
     u=$(echo "$1" | tr - _)
-    dirs=$(find /sys/fs/cgroup -type d \( -name "*pod$u*" -o -name "*pod$1*" \) 2>/dev/null)
-    for p in $(pgrep -f "runsc-sandbox" 2>/dev/null); do
-      dirs="$dirs /sys/fs/cgroup$(cut -d: -f3 /proc/$p/cgroup)"
+    for d in $(find /sys/fs/cgroup -type d \( -name "*pod$u*" -o -name "*pod$1*" \) 2>/dev/null); do
+      echo "cgroup $d: memory.max=$(cat $d/memory.max 2>/dev/null) memory.current=$(cat $d/memory.current 2>/dev/null) procs=$(cat $d/cgroup.procs 2>/dev/null | tr "\n" " ")"
     done
-    for i in 0 1 2 3; do
-      echo "--- t=$((i * 10))s"
-      for d in $(echo $dirs | tr " " "\n" | sort -u); do
-        echo "${d##*/}: max=$(cat $d/memory.max 2>/dev/null) swap.max=$(cat $d/memory.swap.max 2>/dev/null) current=$(cat $d/memory.current 2>/dev/null) swap.current=$(cat $d/memory.swap.current 2>/dev/null) events=[$(cat $d/memory.events 2>/dev/null | tr "\n" " ")]"
-      done
-      sleep 10
+    for p in $(pgrep -f "runsc-sandbox|runsc-gofer|gvisor_sentry" 2>/dev/null); do
+      echo "process $p $(tr "\0" " " < /proc/$p/cmdline | cut -c1-80): $(cat /proc/$p/cgroup)"
     done' _ "$uid" || true
+  sleep 15
   kubectl logs gvisor-mem || true
   kubectl get pod gvisor-mem -o jsonpath='{.status.phase} {.status.containerStatuses[0].state} {.status.containerStatuses[0].lastState}{"\n"}' || true
   kubectl delete pod gvisor-mem --wait=false
