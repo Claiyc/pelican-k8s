@@ -267,6 +267,13 @@ overhead:
   `/proc`. gVisor enforces the memory limit by failing allocations: a game that
   runs out of memory exits with its own error, which the Panel shows as a crash,
   not as an out-of-memory kill.
+- A raised memory limit applies to a running game in place under gVisor as
+  under runc, although `MemTotal` inside the sandbox keeps its size from boot.
+- gVisor costs most on system calls and storage: in the placement suite's
+  rough timings on a CI runner, a loop of one-byte reads and writes takes about
+  20 times as long as under runc, writing and syncing a file on the server
+  volume about 10 times, and computation without system calls about the same.
+  `TestRuntimePerformance` logs these timings for both runtimes.
 - The pods' `RuntimeDefault` seccomp profile is applied inside a gVisor sandbox
   only when `runsc` runs with `--oci-seccomp`. The sandbox is the stronger
   boundary either way.
