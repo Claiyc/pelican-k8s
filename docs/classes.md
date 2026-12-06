@@ -269,6 +269,11 @@ overhead:
   unlimited (`memory.swap.max` of its cgroups stays `max`), so on a node with
   swap a pod swaps past its memory limit instead of being stopped at it. The
   pod's `memory.max` itself is set as usual.
+- On a node without swap, a game that exceeds its memory limit gets the whole
+  sandbox OOM-killed: the game container restarts with `OOMKilled`, which the
+  GameServer's `status.process.lastExit` reports, as under runc.
+- A raised memory limit applies to a running game in place, as under runc,
+  although `MemTotal` inside the sandbox keeps its size from boot.
 - gVisor costs most on system calls and storage: in the placement suite's
   rough timings on a CI runner, a loop of one-byte reads and writes takes about
   20 times as long as under runc, writing and syncing a file on the server

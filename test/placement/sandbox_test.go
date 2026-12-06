@@ -406,9 +406,9 @@ for f in cgroup.controllers memory.current memory.peak memory.max memory.events 
   if [ -r "$f" ]; then echo "== $f"; head -n 8 "$f"; else echo "== $f: missing"; fi
 done`
 
-// A game that runs out of memory under gVisor. The outcome is logged, not
-// asserted: whether the shim, the pod status and Wings report the OOM kill is
-// what this scenario finds out (pull request #202).
+// A game that runs out of memory under gVisor, on a node without swap: the
+// kernel OOM-kills the whole sandbox, the game container restarts with
+// OOMKilled, and the operator relays it to the GameServer, as with runc.
 func TestSandboxOOM(t *testing.T) {
 	e := load(t)
 	requireGVisor(t, e)
@@ -421,18 +421,23 @@ func TestSandboxOOM(t *testing.T) {
 	// Wings' crash handler prints the exit code and the OOM flag.
 	t.Logf("Wings: %q", c.waitOutput("Exit code:", true))
 	t.Logf("Wings: %q", c.waitOutput("Out of memory:", true))
-	gs := s.gs()
-	if le := gs.Status.Process.LastExit; le != nil {
-		t.Logf("GameServer lastExit: code %d, oomKilled %v", le.Code, le.OOMKilled)
-	} else {
-		t.Log("GameServer lastExit: none (the game container did not terminate)")
+	waitFor(t, 3*time.Minute, "the OOM kill relayed to the GameServer", func() (bool, string) {
+		le := s.gs().Status.Process.LastExit
+		if le == nil {
+			return false, "no lastExit yet"
+		}
+		return le.OOMKilled, fmt.Sprintf("lastExit code %d, oomKilled %v", le.Code, le.OOMKilled)
+	})
+	p := s.gamePod()
+	if p == nil {
+		t.Fatal("no game pod after the OOM kill")
 	}
-	if p := s.gamePod(); p != nil {
-		t.Logf("cgroup files after the kill:\n%s", e.debugRun(t, p, findProcs+cgroupReport))
-		for _, cs := range p.Status.ContainerStatuses {
-			if term := cs.LastTerminationState.Terminated; term != nil {
-				t.Logf("container %s: restarts %d, last termination %s (code %d)", cs.Name, cs.RestartCount, term.Reason, term.ExitCode)
-			}
+	for _, cs := range p.Status.ContainerStatuses {
+		if cs.Name != "game" {
+			continue
+		}
+		if term := cs.LastTerminationState.Terminated; term == nil || term.Reason != "OOMKilled" {
+			t.Fatalf("game container last termination %+v, want OOMKilled", cs.LastTerminationState.Terminated)
 		}
 	}
 }
