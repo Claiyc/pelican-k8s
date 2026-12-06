@@ -612,6 +612,11 @@
           "description": "Install the policies and their bindings.",
           "type": "boolean",
           "default": true
+        },
+        "denyGameExec": {
+          "description": "Also deny kubectl exec into game pods, whose processes would carry the shim token where the game process can read it. kubectl debug --target=game remains.",
+          "type": "boolean",
+          "default": true
         }
       }
     },

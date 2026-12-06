@@ -12,6 +12,24 @@ kubectl -n pelican-servers logs gs-<uuid>-agent-0          # Wings logs
 kubectl -n pelican-servers get pods -l pelican-k8s.io/component=game   # every server that is on
 ```
 
+`kubectl exec` into a game pod is denied (admission policy `pelican-game-no-exec`,
+chart `admissionPolicies.denyGameExec`): the exec'd process would carry the shim
+token, and the game process, with the same UID, could read it. Look inside a
+running game container with an ephemeral debug container instead, which shares
+the game container's processes and filesystem view but not its environment. Run
+it with the class's UID (`security.runAsUser`, 1000 by default) and no
+capabilities:
+
+```bash
+echo '{"securityContext":{"runAsUser":1000}}' > debug.json
+kubectl -n pelican-servers debug -it gs-<uuid>-0 --target=game --image=busybox \
+  --profile=restricted --custom=debug.json
+# the game's files: ls /proc/<game pid>/root/home/container
+```
+
+An ephemeral container stays in the pod's spec until the pod is replaced. The
+agent pod (`kubectl exec gs-<uuid>-agent-0`) is not affected.
+
 Every server has an agent pod (`gs-<uuid>-agent-0`), which serves files, SFTP, the
 console and backups whether the game runs or not. The game pod (`gs-<uuid>-0`) is
 created when the server is started and removed when it is stopped, so a stopped
@@ -33,7 +51,7 @@ Status fields worth knowing:
 | `status.power.observedGeneration` | operator | Last `spec.power.generation` acted on |
 | `status.install.*` | both | Requested/prepared generation, Job name, result |
 | `metadata.annotations["pelican-k8s.io/transfer-in"]` | gateway | Start time of an incoming transfer; removed when it succeeds. The server is deleted when it fails, or after 24 h if the Panel still does not list it on this node |
-| `status.conditions` | operator (`Orphaned`: gateway) | `VolumeReady`, `ExposureReady`, `AgentReady`, `GamePodReady`, `AgentRelocating`, `InstallPrepared`, `Installed`, `ResizePending`, `RecreatePending`, `NodeLost`, `Orphaned`, `DiskShrinkRefused` |
+| `status.conditions` | operator (`Orphaned`: gateway) | `VolumeReady`, `ExposureReady`, `AgentReady`, `GamePodReady`, `AgentRelocating`, `InstallPrepared`, `Installed`, `ResizePending`, `RecreatePending`, `NodeLost`, `Orphaned`, `DiskShrinkRefused`, `RuntimeClassReady` (only while the class names a RuntimeClass) |
 
 `kubectl edit` is legitimate for `spec.power` (for example set `desired: Running`
 and bump `generation` to start a server without the Panel, or bump

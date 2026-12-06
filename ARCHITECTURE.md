@@ -551,7 +551,9 @@ process that ever holds the token: it sets `PR_SET_DUMPABLE=0` before it reads t
 PID 1, so no game process exists yet. A process with the same UID and no capabilities therefore cannot
 read its memory, `/proc/<pid>/environ` or `/proc/<pid>/fd`. The shim removes the token from the
 environment it gives the game process, and no probe of the game container executes anything, because an
-exec probe would run with the container's environment and stay dumpable. The game pod's `prepare` copies
+exec probe would run with the container's environment and stay dumpable. For the same reason the
+admission policy `pelican-game-no-exec` (§12.2) denies `kubectl exec` into game pods; `kubectl debug
+--target=game` starts an ephemeral container, whose environment has no token. The game pod's `prepare` copies
 the shim with mode `0555` on a read-only mount: gVisor loads a binary by reading it and refuses an
 execute-only file. Events reach a connection only after the agent subscribes.
 With `tls.enabled` the connection is TLS: the shim verifies the agent's certificate for the
@@ -1727,6 +1729,9 @@ enforce the workload shapes:
 | Game pod, HostPort mode | `pelican-game-hostport` | the same policy with host ports allowed |
 | Install Job | `pelican-installer` | `pelican-installer-baseline`: no host network, PID or IPC; not privileged; no privilege escalation; no added capabilities; no `hostPort`; `automountServiceAccountToken: false`; only PVC, ConfigMap and emptyDir volumes |
 
+A third policy, `pelican-game-no-exec` (`admissionPolicies.denyGameExec`, on by default), denies `CONNECT`
+on `pods/exec` for game pods (`gs-<uuid>-0`): the exec'd process would carry the shim token (§6.4).
+
 - On OpenShift (`openshift.enabled`) the chart binds `openshift.gameSCC` (default `restricted-v2`) to the
   agent and both game ServiceAccounts and `openshift.installerSCC` (default `anyuid`) to the installer.
 - **UID pinning:** the class `runAsUser` is used as UID, GID and `fsGroup`, and install Jobs `chown` the
@@ -1738,7 +1743,7 @@ enforce the workload shapes:
 | Component | Permissions |
 |---|---|
 | Gateway | Servers namespace: `gameservers` get/list/watch/create/update/patch/delete; `gameservers/status` get/update/patch; `gameservers/finalizers` update; `configmaps`, `secrets` get/list/watch/create/update/patch; `pods` get/list/watch. Release namespace: `secrets` get on the SFTP host key Secret only (`gateway.sftp.hostKeySecret`), and create, which Kubernetes cannot limit by name. Cluster: `gameserverclasses`, `nodes` get/list/watch; MetalLB `ipaddresspools` get/list with `gateway.metallb.discoverPools` |
-| Operator | Servers namespace: `gameservers` (+ `status`, `finalizers`) get/list/watch/update/patch; `statefulsets`, `jobs`, `networkpolicies`, `persistentvolumeclaims`, `services`, `events` full; `pods` get/list/watch/patch/delete (patch keeps the shared-IP label of §9.3 current) and `pods/resize` update/patch; `secrets` get/list/watch/create/update/delete (delete: the agents' certificate Secrets once `tls.enabled` is off again, and the one cert-manager leaves behind for a deleted server); `configmaps` get/list/watch; `volumesnapshots` get/list/watch/create/delete; `leases`. With `tls.enabled` and cert-manager also cert-manager `certificates` get/create/update/delete. Release namespace: `leases`; `events` create/patch; with `tls.enabled` and without cert-manager, `secrets` get/update on the internal CA and gateway certificate Secrets only, and create, which Kubernetes cannot limit by name. Cluster: `gameserverclasses`, `nodes`, `namespaces` get/list/watch |
+| Operator | Servers namespace: `gameservers` (+ `status`, `finalizers`) get/list/watch/update/patch; `statefulsets`, `jobs`, `networkpolicies`, `persistentvolumeclaims`, `services`, `events` full; `pods` get/list/watch/patch/delete (patch keeps the shared-IP label of §9.3 current) and `pods/resize` update/patch; `secrets` get/list/watch/create/update/delete (delete: the agents' certificate Secrets once `tls.enabled` is off again, and the one cert-manager leaves behind for a deleted server); `configmaps` get/list/watch; `volumesnapshots` get/list/watch/create/delete; `leases`. With `tls.enabled` and cert-manager also cert-manager `certificates` get/create/update/delete. Release namespace: `leases`; `events` create/patch; with `tls.enabled` and without cert-manager, `secrets` get/update on the internal CA and gateway certificate Secrets only, and create, which Kubernetes cannot limit by name. Cluster: `gameserverclasses`, `nodes`, `namespaces`, `runtimeclasses` get/list/watch |
 | Agent, game, installer ServiceAccounts | none; no ServiceAccount token is mounted in agent pods, game pods or install Jobs |
 
 ### 12.4 NetworkPolicies

@@ -33,7 +33,9 @@ Jobs need root in the same namespace, the namespace is labelled `baseline` and
 the restricted shape of game and agent pods is enforced by a `ValidatingAdmissionPolicy`
 bound to their ServiceAccounts; a second policy limits install pods to PVC,
 ConfigMap and emptyDir volumes and forbids host ports, added capabilities and
-privilege escalation.
+privilege escalation. A third denies `kubectl exec` into game pods, whose
+processes would carry the shim token where the game process can read it;
+`kubectl debug --target=game` is the way in (docs/operations.md).
 
 On OpenShift the same split maps to SCCs (`restricted-v2` for game and agent
 pods with the namespace UID range, `anyuid` for the installer).

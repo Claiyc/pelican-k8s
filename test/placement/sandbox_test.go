@@ -13,6 +13,7 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/Claiyc/pelican-k8s/api/v1alpha1"
@@ -22,16 +23,55 @@ import (
 // runsc on the workers, creates the RuntimeClass "gvisor" and sets it as the
 // default class's runtimeClassName (docs/classes.md, "Sandboxed runtimes").
 
-// gameExec runs a shell script in the game container of pod, as kubelet's
-// exec does: with the container's user, capabilities and environment, so
-// with the same UID as the game process and nothing more.
-func gameExec(t *testing.T, pod, script string) string {
+// debugRun runs a shell script in an ephemeral container that targets the game
+// container of pod, as docs/operations.md does for kubectl debug: it shares the
+// game container's process namespace, runs with the game's UID and no
+// capabilities, and has an environment of its own. It returns the output.
+func (e *env) debugRun(t *testing.T, pod *corev1.Pod, script string) string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "kubectl", "-n", serversNS, "exec", pod, "-c", "game", "--", "sh", "-c", script).CombinedOutput()
+	pods := e.cs.CoreV1().Pods(serversNS)
+	p, err := pods.Get(ctx, pod.Name, metav1.GetOptions{})
 	if err != nil {
-		t.Fatalf("exec in %s: %v\n%s", pod, err, out)
+		t.Fatal(err)
+	}
+	name := fmt.Sprintf("check-%d", len(p.Spec.EphemeralContainers))
+	uid := *p.Spec.SecurityContext.RunAsUser
+	yes, no := true, false
+	p.Spec.EphemeralContainers = append(p.Spec.EphemeralContainers, corev1.EphemeralContainer{
+		TargetContainerName: "game",
+		EphemeralContainerCommon: corev1.EphemeralContainerCommon{
+			Name: name, Image: installImage, ImagePullPolicy: corev1.PullIfNotPresent,
+			Command: []string{"sh", "-c", script},
+			SecurityContext: &corev1.SecurityContext{
+				RunAsUser: &uid, RunAsNonRoot: &yes, AllowPrivilegeEscalation: &no,
+				Capabilities:   &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+				SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+			},
+		},
+	})
+	if _, err := pods.UpdateEphemeralContainers(ctx, pod.Name, p, metav1.UpdateOptions{}); err != nil {
+		t.Fatalf("add debug container to %s: %v", pod.Name, err)
+	}
+	waitFor(t, 3*time.Minute, "debug container "+name+" finished", func() (bool, string) {
+		cur, err := pods.Get(ctx, pod.Name, metav1.GetOptions{})
+		if err != nil {
+			return false, err.Error()
+		}
+		for _, st := range cur.Status.EphemeralContainerStatuses {
+			if st.Name == name {
+				if st.State.Terminated != nil {
+					return true, ""
+				}
+				return false, fmt.Sprintf("state %+v", st.State)
+			}
+		}
+		return false, "no status yet"
+	})
+	out, err := pods.GetLogs(pod.Name, &corev1.PodLogOptions{Container: name}).DoRaw(ctx)
+	if err != nil {
+		t.Fatalf("logs of %s/%s: %v", pod.Name, name, err)
 	}
 	return string(out)
 }
@@ -58,7 +98,16 @@ func TestShimTokenHidden(t *testing.T) {
 	if pid == "" {
 		t.Fatal("the game wrote no PID")
 	}
-	out := gameExec(t, game.Name, `
+
+	// kubectl exec would start a process with the token in its environment.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "kubectl", "-n", serversNS, "exec", game.Name, "-c", "game", "--", "true").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "pelican-game-no-exec") {
+		t.Errorf("kubectl exec into the game pod: err %v, output %q; want a denial by pelican-game-no-exec", err, out)
+	}
+
+	report := e.debugRun(t, game, `
 shim=
 for p in /proc/[0-9]*; do
   case "$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)" in
@@ -69,21 +118,33 @@ echo "shim=$shim"
 if [ -n "$shim" ]; then
   if cat "/proc/$shim/environ" >/dev/null 2>&1; then echo "shim-environ=readable"; else echo "shim-environ=denied"; fi
 fi
-if ! env=$(tr '\0' '\n' < /proc/`+pid+`/environ); then
+if [ ! -e /proc/`+pid+` ]; then
+  echo "game-process=invisible"
+elif ! env=$(tr '\0' '\n' < /proc/`+pid+`/environ); then
   echo "game-environ=unreadable"
 elif echo "$env" | grep -q '^PELICAN_SHIM_TOKEN='; then
   echo "game-token=present"
 else
   echo "game-token=absent"
-fi`)
-	t.Logf("runtime %s:\n%s", e.runtime, out)
+fi
+if env | grep -q '^PELICAN_SHIM_TOKEN='; then echo "debug-token=present"; else echo "debug-token=absent"; fi`)
+	t.Logf("runtime %s:\n%s", e.runtime, report)
+	if !strings.Contains(report, "debug-token=absent") {
+		t.Error("the debug container's environment holds the shim token")
+	}
+	if strings.Contains(report, "shim=\n") && strings.Contains(report, "game-process=invisible") {
+		// The runtime gave the ephemeral container no view of the game
+		// container's processes: nothing more to check from here.
+		if e.runtime == "runc" {
+			t.Fatal("the debug container does not see the game container's processes")
+		}
+		t.Logf("%s: the debug container does not share the game container's process namespace", e.runtime)
+		return
+	}
 	for _, want := range []string{"shim-environ=denied", "game-token=absent"} {
-		if !strings.Contains(out, want) {
+		if !strings.Contains(report, want) {
 			t.Errorf("want %s", want)
 		}
-	}
-	if strings.Contains(out, "shim=\n") {
-		t.Error("no shim process found in the game container")
 	}
 }
 
@@ -120,15 +181,19 @@ func TestSandboxRuntime(t *testing.T) {
 			t.Errorf("pod %s: runtimeClassName %v", p.Name, rc)
 		}
 	}
-	// gVisor's kernel log starts with "Starting gVisor...".
-	if out := gameExec(t, game.Name, "dmesg"); !strings.Contains(out, "gVisor") {
-		t.Fatalf("the game container does not run on gVisor; dmesg:\n%s", out)
+	// gVisor's kernel log starts with "Starting gVisor...". The debug
+	// container runs in the pod's sandbox, on the same kernel as the game.
+	if out := e.debugRun(t, game, "dmesg"); !strings.Contains(out, "gVisor") {
+		t.Fatalf("the game pod does not run on gVisor; dmesg:\n%s", out)
 	}
 	// The egg's done line, read from the console the gateway relays.
 	c.waitOutput("Server ready", false)
 
-	t.Logf("cgroup files in the game container:\n%s", gameExec(t, game.Name, `
-cd /sys/fs/cgroup 2>/dev/null || { echo "no /sys/fs/cgroup"; exit 0; }
+	pid := strings.TrimSpace(s.readFile("/pid"))
+	t.Logf("cgroup files seen by the game process:\n%s", e.debugRun(t, game, `
+root=/proc/`+pid+`/root
+[ -d "$root/sys/fs/cgroup" ] || { echo "(the game's root is not visible; the debug container's own view)"; root=; }
+cd "$root/sys/fs/cgroup" 2>/dev/null || { echo "no /sys/fs/cgroup"; exit 0; }
 for f in cgroup.controllers memory.current memory.max memory.stat memory.events cpu.stat io.stat; do
   if [ -r "$f" ]; then echo "== $f"; head -n 8 "$f"; else echo "== $f: missing"; fi
 done`))

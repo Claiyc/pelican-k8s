@@ -9,8 +9,11 @@ All notable changes to this project are documented here. The format follows
 ### Added
 * `runtimeClassName` on `GameServerClass` (chart `defaultClass.spec.runtimeClassName`), applied to game pods, agent pods and install Jobs, for a sandboxed runtime such as gVisor.
 * `agentRuntimeClassName` on `GameServerClass` puts agent pods on another RuntimeClass, or the node's default runtime, than `runtimeClassName`.
+* The GameServer condition `RuntimeClassReady` and the event `RuntimeClassNotFound` report a RuntimeClass the class names that does not exist.
+* The admission policy `pelican-game-no-exec` (`admissionPolicies.denyGameExec`, on by default) denies `kubectl exec` into game pods, whose processes would carry the shim token where the game process can read it. Use `kubectl debug --target=game` instead (docs/operations.md).
 
 ### Fixed
+* An in-place resize the kubelet fails to apply now gives the server a new game pod once its process is offline, instead of waiting for an unrelated recreate (`ResizePending` reason `ResizeError`).
 * Game pods start under gVisor: the shim is copied readable (mode 0555) and the game container's readiness probe dials the shim on port 8083 (or the next port no allocation uses) instead of executing `shim ready`, so no process but the non-dumpable shim carries the shim token. The game pod template changes, so every server gets a new game pod once its process is offline after the upgrade.
 
 ## [2.5.0] - 2026-12-05

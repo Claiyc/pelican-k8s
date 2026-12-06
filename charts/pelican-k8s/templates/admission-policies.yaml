@@ -103,4 +103,45 @@ spec:
     namespaceSelector:
       matchLabels:
         kubernetes.io/metadata.name: {{ $ns }}
+{{- if .Values.admissionPolicies.denyGameExec }}
+---
+# kubectl exec into a game pod starts a process with the game container's
+# environment, which holds the shim token, and that process stays dumpable:
+# the game process, with the same UID, could read the token from its
+# /proc/<pid>/environ (ARCHITECTURE.md 6.4). kubectl debug --target=game
+# starts an ephemeral container with an environment of its own instead.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: pelican-game-no-exec
+  labels: {{- include "pelican-k8s.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: [CONNECT]
+        resources: [pods/exec]
+  matchConditions:
+    # Game pods are gs-<uuid>-0; agent pods gs-<uuid>-agent-0.
+    - name: game-pod
+      expression: "request.name.startsWith('gs-') && request.name.endsWith('-0') && !request.name.endsWith('-agent-0')"
+  validations:
+    - expression: "false"
+      message: "exec into a game pod is denied: the process would carry the shim token where the game process can read it. Use kubectl debug --target=game with an ephemeral container instead (docs/operations.md, \"Inspecting a server\")"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: pelican-game-no-exec-{{ $ns }}
+  labels: {{- include "pelican-k8s.labels" . | nindent 4 }}
+spec:
+  policyName: pelican-game-no-exec
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+{{- end }}
 {{- end }}
