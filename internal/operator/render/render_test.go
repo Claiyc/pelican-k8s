@@ -589,6 +589,29 @@ func TestRuntimeClassName(t *testing.T) {
 	}
 }
 
+// The readiness listener shares the network namespace with the game process,
+// so it moves off every allocation port, and the probe follows it.
+func TestGameReadyPortAvoidsAllocations(t *testing.T) {
+	readyPort := func(in *Input) (probe int, cmd string) {
+		spec := GamePodTemplate(in).Spec
+		game := spec.Containers[GameContainerIndex(&spec)]
+		return game.ReadinessProbe.TCPSocket.Port.IntValue(), strings.Join(game.Command, " ")
+	}
+	if p, cmd := readyPort(testInput(t, nil)); p != ReadyPort || !strings.Contains(cmd, fmt.Sprintf("--ready-addr :%d ", ReadyPort)) {
+		t.Fatalf("without a clash: probe port %d, command %q", p, cmd)
+	}
+	clash := testInput(t, func(i *Input) {
+		i.Settings.Allocations = settings.Allocations{
+			Default:  settings.Allocation{IP: "127.0.0.1", Port: ReadyPort},
+			Mappings: map[string][]int32{"127.0.0.1": {ReadyPort, ReadyPort + 1, 25565}},
+		}
+	})
+	want := ReadyPort + 2
+	if p, cmd := readyPort(clash); p != want || !strings.Contains(cmd, fmt.Sprintf("--ready-addr :%d ", want)) {
+		t.Fatalf("allocations %d and %d: probe port %d, command %q, want %d", ReadyPort, ReadyPort+1, p, cmd, want)
+	}
+}
+
 func TestContainerImageRef(t *testing.T) {
 	if ContainerImageRef("img:tag", "sha256:abc") != "img:tag@sha256:abc" || ContainerImageRef("img:tag@sha256:old", "sha256:new") != "img:tag@sha256:new" || ContainerImageRef("img:tag", "") != "img:tag" {
 		t.Fatal("image ref")

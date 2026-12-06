@@ -27,7 +27,8 @@ const (
 	GatewayPort = 8081
 	ShimPort    = 8082
 	// ReadyPort is where the game container's shim listens while the game
-	// process runs, for the tcpSocket readiness probe.
+	// process runs, for the tcpSocket readiness probe, unless an allocation
+	// takes it (GameReadyPort).
 	ReadyPort      = 8083
 	ArgvFile       = "/pelican/etc/argv"
 	PasswdFile     = "/pelican/etc/passwd" //nolint:gosec // a file path, not a credential
@@ -262,8 +263,25 @@ func Hash(v any) string {
 	return hex.EncodeToString(sum[:])[:16]
 }
 
+// GameReadyPort returns the port of the game container's readiness listener:
+// ReadyPort, or the next port above it that no allocation uses. The listener
+// shares the pod's network namespace with the game process, which must keep
+// every allocation port to itself.
+func GameReadyPort(in *Input) int32 {
+	used := map[int32]bool{}
+	for _, p := range in.Settings.Ports() {
+		used[p] = true
+	}
+	port := int32(ReadyPort)
+	for used[port] {
+		port++
+	}
+	return port
+}
+
 func boolPtr(b bool) *bool    { return &b }
 func int64Ptr(i int64) *int64 { return &i }
+func int32Ptr(i int32) *int32 { return &i }
 
 // runtimeClass returns the class's RuntimeClassName, nil when unset.
 func runtimeClass(cls v1alpha1.GameServerClassSpec) *string {
@@ -272,6 +290,5 @@ func runtimeClass(cls v1alpha1.GameServerClassSpec) *string {
 	}
 	return &cls.RuntimeClassName
 }
-func int32Ptr(i int32) *int32 { return &i }
 
 func fmtUID(uid int64) string { return fmt.Sprintf("%d", uid) }

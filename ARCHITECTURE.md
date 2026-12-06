@@ -531,10 +531,10 @@ container and stays up between runs of the game process, so a crash restart or a
 pod. The pod itself exists only while the server is meant to run (§7.6).
 
 **Readiness.** The agent tells the shim Wings' state, and the shim keeps `/pelican/run/ready` present
-exactly while that state is `running`. The game
-container's readiness probe is a `tcpSocket` probe on port 8083, where the shim listens exactly
-while the file is present, so the game pod is `1/1` once the egg's done line was seen and `0/1` while starting or
-stopping. The container has no liveness or startup probe, and nothing consumes pod readiness (the
+exactly while that state is `running`. The game container's readiness probe is a `tcpSocket` probe
+on port 8083, or the next port above it that no allocation uses, where the shim listens exactly while
+the file is present and closes each connection it accepts. The game pod is `1/1` once the egg's done
+line was seen and `0/1` while starting or stopping. The container has no liveness or startup probe, and nothing consumes pod readiness (the
 exposure Service publishes not-ready addresses, the StatefulSet is `OnDelete` + `Parallel`). The game
 process runs as the same UID and can touch the file or listen on the port first; it gains nothing by
 either.
@@ -961,7 +961,7 @@ spec:
   containers:
     - name: game
       image: <game image>                       # digest-pinned (below)
-      command: ["/pelican/bin/shim", "run", "--agent", "gs-<uuid>-agent:8082", "--ready-addr", ":8083", "--argv-file", "/pelican/etc/argv", "--dir", "/home/container",
+      command: ["/pelican/bin/shim", "run", "--agent", "gs-<uuid>-agent:8082", "--ready-addr", ":<ready port>", "--argv-file", "/pelican/etc/argv", "--dir", "/home/container",
                 "--grace-period", "<terminationGracePeriodSeconds>s",
                 "--agent-ca", "/pelican/tls/ca.crt",          # with tls.enabled
                 "--"]
@@ -969,7 +969,7 @@ spec:
       ports: <allocation ports, TCP+UDP>        # named t<port>-<uuid prefix> / u<port>-<uuid prefix>; + hostPort in HostPort mode
       resources: <§11>
       resizePolicy: [{resourceName: cpu, restartPolicy: NotRequired}, {resourceName: memory, restartPolicy: NotRequired}]
-      readinessProbe: {tcpSocket: {port: 8083}, periodSeconds: 5, failureThreshold: 1}   # never exec: it would carry the shim token
+      readinessProbe: {tcpSocket: {port: <ready port>}, periodSeconds: 5, failureThreshold: 1}   # 8083 unless an allocation takes it; never exec: it would carry the shim token
       securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
       env:
         - {name: HOME, value: /home/container}
