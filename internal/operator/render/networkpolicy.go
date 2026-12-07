@@ -35,6 +35,16 @@ func NetworkPolicy(in *Input) *networkingv1.NetworkPolicy {
 		}
 		np.Spec.Ingress = append(np.Spec.Ingress, rule)
 	}
+	// Ingress: the shim's readiness listener from node CIDRs, for kubelet's
+	// tcpSocket probe on CNIs without implicit host access.
+	if len(net.NodeCIDRs) > 0 {
+		ready := intstr.FromInt32(GameReadyPort(in))
+		rule := networkingv1.NetworkPolicyIngressRule{Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &ready}}}
+		for _, c := range net.NodeCIDRs {
+			rule.From = append(rule.From, networkingv1.NetworkPolicyPeer{IPBlock: &networkingv1.IPBlock{CIDR: c}})
+		}
+		np.Spec.Ingress = append(np.Spec.Ingress, rule)
+	}
 
 	np.Spec.Egress = append(np.Spec.Egress, dnsEgress(), internetEgress(net))
 	// Egress: the shim connection to its own agent.

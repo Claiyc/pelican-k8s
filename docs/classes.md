@@ -138,7 +138,7 @@ rules depend on them. Each server then has two Services on its address,
 |---|---|---|
 | `enabled` | true | Restrict the server's pods with per-server NetworkPolicies (one for the game pod, one for the agent pod). `false` makes both policies admit all traffic, which also lifts the chart's `default-deny` for these pods |
 | `blockedEgressCIDRs` | `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10` | IPv4 ranges excluded from the internet egress of game and agent pods; the defaults cover the usual pod, service, node and LAN ranges. Link-local is blocked as well; `[]` blocks only link-local. DNS, the gateway remote API (agent pods), the shim port and `inClusterEgress` are separate allow rules and reach these ranges regardless. The chart's `install-jobs` policy uses the default class's list |
-| `nodeCIDRs` | [] | Node addresses admitted on the agent port for kubelet probes on CNIs without implicit host access |
+| `nodeCIDRs` | [] | Node addresses admitted on the agent port and the game pod's readiness port for kubelet probes on CNIs without implicit host access |
 | `inClusterEgress.gameServers` | true | Game pods may reach other game pods (proxies such as Velocity) |
 | `inClusterEgress.additional` | [] | `{cidr, ports}` allowances for game and agent pods (in-cluster S3, databases) |
 
@@ -223,8 +223,67 @@ with a clear message otherwise.
 | `suspendScalesToZero` | false | Run no agent pod for a suspended server (it never has a game pod) |
 | `terminationGracePeriodSeconds` | 660 | Must exceed Wings' 10-minute stop wait |
 | `nodeSelector` / `tolerations` | | Applied to game pods, agent pods and install Jobs |
+| `runtimeClassName` | | RuntimeClass of game pods, agent pods and install Jobs, for example a sandboxed runtime such as gVisor that puts a user-space kernel between the egg's code and the node. See [Sandboxed runtimes](#sandboxed-runtimes). A change gives each server new pods once the process is offline |
+| `agentRuntimeClassName` | unset | RuntimeClass of agent pods instead of `runtimeClassName`: `""` puts them on the node's default runtime, a name on that RuntimeClass. Unset follows `runtimeClassName`. The agent runs pelican-k8s code but unpacks archives users upload |
 | `priorityClassName` | | Priority class of game pods |
 | `agentPriorityClassName` | `pelican-agent` | Priority class of agent pods. It must rank above the game pods', so an agent that follows its game pod to a full node can preempt lower-priority pods there when evicting some of them makes room for it; it stays `Pending` when no such set of pods exists, or when the class's `preemptionPolicy` is `Never` (chart `agentPriorityClass.preemptionPolicy`) and the node is full |
+
+### Sandboxed runtimes
+
+`runtimeClassName` names a Kubernetes
+[RuntimeClass](https://kubernetes.io/docs/concepts/containers/runtime-class/).
+For gVisor with containerd's `runsc` handler:
+
+```yaml
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: gvisor
+handler: runsc
+scheduling:
+  nodeSelector:
+    sandbox.example.com/gvisor: "true"   # a label on the nodes that have the handler
+overhead:
+  podFixed:
+    cpu: 100m
+    memory: 64Mi
+```
+
+- Kubernetes adds the RuntimeClass's `scheduling` to every pod that names it,
+  so the pods only land on nodes that have the handler. Without it, the
+  handler must be installed on every node the class's pods can run on: a pod
+  on a node without it stays in `ContainerCreating`.
+- `overhead` counts towards node capacity and ResourceQuotas for every pod.
+  A running server has two pods, the game pod and the agent pod, so it pays
+  the overhead twice.
+- If the RuntimeClass does not exist, the API server rejects the pods. The
+  operator then sets the GameServer's `RuntimeClassReady` condition to `False`
+  (reason `NotFound`) and records a `RuntimeClassNotFound` event; the game and
+  agent StatefulSets show `FailedCreate` events, and an install Job creates no
+  pod and fails at `install.activeDeadlineSeconds`. The condition turns `True`
+  within about 30 seconds of the RuntimeClass being created.
+- gVisor gives the containers no cgroup hierarchy, so the shim takes the
+  Panel's memory, CPU and disk figures from the game container's processes in
+  `/proc`.
+- Run gVisor classes on nodes without swap. runsc leaves a sandbox's swap
+  unlimited (`memory.swap.max` of its cgroups stays `max`), so on a node with
+  swap a pod swaps past its memory limit instead of being stopped at it. The
+  pod's `memory.max` itself is set as usual.
+- On a node without swap, a game that exceeds its memory limit gets the whole
+  sandbox OOM-killed: the game container restarts with `OOMKilled`, which the
+  GameServer's `status.process.lastExit` reports, as under runc.
+- A raised memory limit applies to a running game in place, as under runc,
+  although `MemTotal` inside the sandbox keeps its size from boot. The memory
+  limit the shim reports to Wings comes from `MemTotal`, so it shows the old
+  value until the game pod is recreated.
+- gVisor costs most on system calls and storage: in the placement suite's
+  rough timings on a CI runner, a loop of one-byte reads and writes takes about
+  20 times as long as under runc, writing and syncing a file on the server
+  volume about 10 times, and computation without system calls about the same.
+  `TestRuntimePerformance` logs these timings for both runtimes.
+- The pods' `RuntimeDefault` seccomp profile is applied inside a gVisor sandbox
+  only when `runsc` runs with `--oci-seccomp`. The sandbox is the stronger
+  boundary either way.
 
 ## Multiple classes
 

@@ -1,6 +1,7 @@
 package render
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -174,8 +175,13 @@ func TestGameStatefulSet(t *testing.T) {
 	}
 	// Readiness tracks the game process; a stopped server must never be
 	// restarted or blocked for being unready.
-	if game.ReadinessProbe == nil || game.ReadinessProbe.Exec == nil || strings.Join(game.ReadinessProbe.Exec.Command, " ") != "/pelican/bin/shim ready" {
+	// No probe of the game container may execute anything: it would run
+	// with the shim token in its environment (ARCHITECTURE.md 6.4).
+	if game.ReadinessProbe == nil || game.ReadinessProbe.Exec != nil || game.ReadinessProbe.TCPSocket == nil || game.ReadinessProbe.TCPSocket.Port.IntValue() != ReadyPort {
 		t.Fatalf("readiness probe %+v", game.ReadinessProbe)
+	}
+	if !strings.Contains(strings.Join(game.Command, " "), fmt.Sprintf("--ready-addr :%d", ReadyPort)) {
+		t.Fatalf("the shim does not listen for the readiness probe: %v", game.Command)
 	}
 	if game.LivenessProbe != nil || game.StartupProbe != nil {
 		t.Fatal("the game container must not have a liveness or startup probe: a stopped server would be restarted")
@@ -457,10 +463,20 @@ func TestNetworkPolicy(t *testing.T) {
 	if np.Name != "gs-"+uuid || np.Spec.PodSelector.MatchLabels[v1alpha1.LabelComponent] != "game" {
 		t.Fatalf("game policy %+v", np.ObjectMeta)
 	}
-	// Only the game ports: the game pod serves nothing else.
-	if len(np.Spec.Ingress) != 1 || np.Spec.Ingress[0].From[0].IPBlock.CIDR != "0.0.0.0/0" || len(np.Spec.Ingress[0].Ports) != 4 {
+	// The game ports from anywhere, and the readiness listener from the
+	// node CIDRs for kubelet's probe: the game pod serves nothing else.
+	if len(np.Spec.Ingress) != 2 || np.Spec.Ingress[0].From[0].IPBlock.CIDR != "0.0.0.0/0" || len(np.Spec.Ingress[0].Ports) != 4 {
 		t.Fatalf("game ingress %+v", np.Spec.Ingress)
 	}
+	if probe := np.Spec.Ingress[1]; len(probe.From) != 1 || probe.From[0].IPBlock.CIDR != "192.0.2.10/32" || len(probe.Ports) != 1 || probe.Ports[0].Port.IntValue() != ReadyPort {
+		t.Fatalf("readiness probe ingress %+v", probe)
+	}
+	nodes := in.Class.Spec.Network.NodeCIDRs
+	in.Class.Spec.Network.NodeCIDRs = nil
+	if got := NetworkPolicy(in).Spec.Ingress; len(got) != 1 {
+		t.Fatalf("without node CIDRs only the game ports: %+v", got)
+	}
+	in.Class.Spec.Network.NodeCIDRs = nodes
 	if len(np.Spec.Egress) != 5 {
 		t.Fatalf("egress rules %d: %+v", len(np.Spec.Egress), np.Spec.Egress)
 	}
@@ -558,6 +574,81 @@ func TestInstallJob(t *testing.T) {
 	}
 	if c.Resources.Limits.Memory().Value() < 4096*1024*1024 {
 		t.Fatalf("install resources %+v", c.Resources)
+	}
+}
+
+func TestRuntimeClassName(t *testing.T) {
+	unset := testInput(t, nil)
+	for name, spec := range map[string]corev1.PodSpec{
+		"game": GamePodTemplate(unset).Spec, "agent": AgentPodTemplate(unset).Spec, "install": InstallJob(unset, 2).Spec.Template.Spec,
+	} {
+		if spec.RuntimeClassName != nil {
+			t.Fatalf("%s pod: runtimeClassName %q without a class value", name, *spec.RuntimeClassName)
+		}
+	}
+	set := testInput(t, func(in *Input) { in.Class.Spec.RuntimeClassName = "gvisor" })
+	for name, spec := range map[string]corev1.PodSpec{
+		"game": GamePodTemplate(set).Spec, "agent": AgentPodTemplate(set).Spec, "install": InstallJob(set, 2).Spec.Template.Spec,
+	} {
+		if spec.RuntimeClassName == nil || *spec.RuntimeClassName != "gvisor" {
+			t.Fatalf("%s pod: runtimeClassName %v, want gvisor", name, spec.RuntimeClassName)
+		}
+	}
+	if TemplateHash(GamePodTemplate(unset)) == TemplateHash(GamePodTemplate(set)) || TemplateHash(AgentPodTemplate(unset)) == TemplateHash(AgentPodTemplate(set)) {
+		t.Fatal("a changed runtimeClassName must change the template hash, so pods are recreated")
+	}
+}
+
+// agentRuntimeClassName overrides runtimeClassName for agent pods only: empty
+// puts them on the node's default runtime, a name on that RuntimeClass.
+func TestAgentRuntimeClassName(t *testing.T) {
+	for name, tc := range map[string]struct {
+		agent *string
+		want  string
+	}{
+		"inherits":        {nil, "gvisor"},
+		"default runtime": {ptr(""), ""},
+		"own class":       {ptr("kata"), "kata"},
+	} {
+		in := testInput(t, func(in *Input) {
+			in.Class.Spec.RuntimeClassName = "gvisor"
+			in.Class.Spec.AgentRuntimeClassName = tc.agent
+		})
+		got := ""
+		if rc := AgentPodTemplate(in).Spec.RuntimeClassName; rc != nil {
+			got = *rc
+		}
+		if got != tc.want {
+			t.Errorf("%s: agent runtimeClassName %q, want %q", name, got, tc.want)
+		}
+		for pod, spec := range map[string]corev1.PodSpec{"game": GamePodTemplate(in).Spec, "install": InstallJob(in, 2).Spec.Template.Spec} {
+			if rc := spec.RuntimeClassName; rc == nil || *rc != "gvisor" {
+				t.Errorf("%s: %s pod runtimeClassName %v, want gvisor", name, pod, rc)
+			}
+		}
+	}
+}
+
+// The readiness listener shares the network namespace with the game process,
+// so it moves off every allocation port, and the probe follows it.
+func TestGameReadyPortAvoidsAllocations(t *testing.T) {
+	readyPort := func(in *Input) (probe int, cmd string) {
+		spec := GamePodTemplate(in).Spec
+		game := spec.Containers[GameContainerIndex(&spec)]
+		return game.ReadinessProbe.TCPSocket.Port.IntValue(), strings.Join(game.Command, " ")
+	}
+	if p, cmd := readyPort(testInput(t, nil)); p != ReadyPort || !strings.Contains(cmd, fmt.Sprintf("--ready-addr :%d ", ReadyPort)) {
+		t.Fatalf("without a clash: probe port %d, command %q", p, cmd)
+	}
+	clash := testInput(t, func(i *Input) {
+		i.Settings.Allocations = settings.Allocations{
+			Default:  settings.Allocation{IP: "127.0.0.1", Port: ReadyPort},
+			Mappings: map[string][]int32{"127.0.0.1": {ReadyPort, ReadyPort + 1, 25565}},
+		}
+	})
+	want := ReadyPort + 2
+	if p, cmd := readyPort(clash); p != want || !strings.Contains(cmd, fmt.Sprintf("--ready-addr :%d ", want)) {
+		t.Fatalf("allocations %d and %d: probe port %d, command %q, want %d", ReadyPort, ReadyPort+1, p, cmd, want)
 	}
 }
 
@@ -988,5 +1079,26 @@ func TestSharedIPNodePin(t *testing.T) {
 	}
 	if GamePodTemplate(cluster).Annotations[AnnotationTemplateHash] != plain.Annotations[AnnotationTemplateHash] {
 		t.Fatal("sharing under Local changed the template hash")
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// The shim is dumpable from its exec until its prctl, with the token in its
+// environment. That is safe only while nothing else can be in the game
+// container's PID namespace then: no shared process namespace, no sidecars
+// (ARCHITECTURE.md 6.4).
+func TestGamePodSharesNoProcessNamespace(t *testing.T) {
+	spec := GamePodTemplate(testInput(t, nil)).Spec
+	if spec.ShareProcessNamespace != nil && *spec.ShareProcessNamespace {
+		t.Fatal("the game pod must not share its process namespace")
+	}
+	if len(spec.Containers) != 1 {
+		t.Fatalf("the game pod must run the game container alone, has %d containers", len(spec.Containers))
+	}
+	for _, c := range spec.InitContainers {
+		if c.RestartPolicy != nil && *c.RestartPolicy == corev1.ContainerRestartPolicyAlways {
+			t.Fatalf("init container %s is a sidecar", c.Name)
+		}
 	}
 }

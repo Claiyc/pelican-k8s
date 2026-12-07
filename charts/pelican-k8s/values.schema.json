@@ -612,6 +612,11 @@
           "description": "Install the policies and their bindings.",
           "type": "boolean",
           "default": true
+        },
+        "denyGameExec": {
+          "description": "Also deny kubectl exec into game pods, whose processes would carry the shim token where the game process can read it. kubectl debug --target=game remains.",
+          "type": "boolean",
+          "default": true
         }
       }
     },
@@ -1088,7 +1093,7 @@
               "default": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"]
             },
             "nodeCIDRs": {
-              "description": "Node ranges admitted on the agent port, for kubelet probes on CNIs that do not allow host traffic implicitly.",
+              "description": "Node ranges admitted on the agent port and the game pod's readiness port, for kubelet probes on CNIs that do not allow host traffic implicitly.",
               "type": "array",
               "items": {"$ref": "#/definitions/cidr"},
               "default": []
@@ -1303,6 +1308,15 @@
           "type": "array",
           "items": {"$ref": "#/definitions/toleration"},
           "default": []
+        },
+        "runtimeClassName": {
+          "description": "RuntimeClass of agent pods, game pods and install Jobs, for example a sandboxed runtime such as gVisor. Empty uses the node's default runtime.",
+          "allOf": [{"$ref": "#/definitions/dnsSubdomainOrEmpty"}],
+          "default": ""
+        },
+        "agentRuntimeClassName": {
+          "description": "RuntimeClass of agent pods instead of runtimeClassName. Empty uses the node's default runtime; unset follows runtimeClassName.",
+          "allOf": [{"$ref": "#/definitions/dnsSubdomainOrEmpty"}]
         },
         "priorityClassName": {
           "description": "PriorityClass of game pods. Empty uses the cluster default.",

@@ -531,11 +531,13 @@ container and stays up between runs of the game process, so a crash restart or a
 pod. The pod itself exists only while the server is meant to run (§7.6).
 
 **Readiness.** The agent tells the shim Wings' state, and the shim keeps `/pelican/run/ready` present
-exactly while that state is `running`. The game container's readiness probe is `shim ready`, which
-checks the file, so the game pod is `1/1` once the egg's done line was seen and `0/1` while starting or
-stopping. The container has no liveness or startup probe, and nothing consumes pod readiness (the
+exactly while that state is `running`. The game container's readiness probe is a `tcpSocket` probe
+on port 8083, or the next port above it that no allocation uses, where the shim listens exactly while
+the file is present and closes each connection it accepts. The game pod is `1/1` once the egg's done
+line was seen and `0/1` while starting or stopping. The container has no liveness or startup probe, and nothing consumes pod readiness (the
 exposure Service publishes not-ready addresses, the StatefulSet is `OnDelete` + `Parallel`). The game
-process runs as the same UID and can touch the file; it gains nothing by it.
+process runs as the same UID and can touch the file or listen on the port first; it gains nothing by
+either.
 
 **Connection and authentication.** The agent listens on TCP `:8082`. The shim dials
 `gs-<uuid>-agent:8082`, the headless Service that resolves to the agent pod, and redials until it
@@ -544,13 +546,19 @@ challenge: each side sends a nonce and answers the other's with HMAC-SHA256 keye
 (`PELICAN_SHIM_TOKEN` from Secret `gs-<uuid>-shim`, in the env of the agent and the game container).
 The shim also sends its pod UID. The agent hands only authenticated connections to Wings, and a newer
 one replaces the previous one; the shim takes commands only from an authenticated agent. The
-NetworkPolicies admit the port only between a server's own two pods (§12.4). The game pod's `prepare`
-copies the shim execute-only (mode `0111`, on a read-only mount), and the kernel makes every process
-that runs a file its user cannot read non-dumpable from exec on: the shim itself, and kubelet's
-readiness probe `shim ready`, which inherits the container's environment with the token. A process
-with the same UID and no capabilities therefore cannot read their memory, `/proc/<pid>/environ` or
-`/proc/<pid>/fd`. The shim also sets `PR_SET_DUMPABLE=0` before it reads the token and removes the token
-from the environment it gives the game process. Events reach a connection only after the agent subscribes.
+NetworkPolicies admit the port only between a server's own two pods (§12.4). The shim is the only
+process that ever holds the token. The token is in its environment from exec, and the shim stays
+dumpable until it sets `PR_SET_DUMPABLE=0`, first thing in `shim run` and before it reads the token.
+In that window nothing else can be in the game container's PID namespace: the init containers have
+exited, and the game pod shares no process namespace and has no sidecar (a render test keeps it so).
+Afterwards a process with the same UID and no capabilities cannot read its memory,
+`/proc/<pid>/environ` or `/proc/<pid>/fd`. The shim removes the token from the
+environment it gives the game process, and no probe of the game container executes anything, because an
+exec probe would run with the container's environment and stay dumpable. For the same reason the
+admission policy `pelican-game-no-exec` (§12.2) denies `kubectl exec` into game pods; `kubectl debug
+--target=game` starts an ephemeral container, whose environment has no token. The game pod's `prepare` copies
+the shim with mode `0555` on a read-only mount: gVisor loads a binary by reading it and refuses an
+execute-only file. Events reach a connection only after the agent subscribes.
 With `tls.enabled` the connection is TLS: the shim verifies the agent's certificate for the
 `gs-<uuid>-agent` name against the CA bundle at `/pelican/tls/ca.crt` (`--agent-ca`), and the challenge
 runs inside the encrypted connection (§12.6).
@@ -583,7 +591,8 @@ events:
   every other process left in the container's PID namespace (e.g. a `wineserver` that left the group),
   and reaps orphans. The shim keeps running.
 - **OOM:** each run compares the cgroup's `memory.events` `oom_kill` counter before and after and sets
-  `oomKilled`. On cgroup v2 kubelet sets `memory.oom.group=1`, so an OOM normally kills the whole
+  `oomKilled`. Under gVisor the container has no cgroup, so there is no counter; exceeding the limit
+  OOM-kills the whole sandbox, which the operator's relay below reports. On cgroup v2 kubelet sets `memory.oom.group=1`, so an OOM normally kills the whole
   container, shim included, and kubelet restarts it. The operator relays every game container
   termination it sees (`lastState.terminated`: exit code, `OOMKilled`) to the agent's
   `/internal/v1/exit-state`, and the agent runs Wings' crash handling on it. When the agent reconnects
@@ -608,7 +617,12 @@ events:
   when the pod's grace period ends.
 - **Stats** every 2 s while a process runs: memory (`memory.current` minus `inactive_file`; the limit
   from `memory.max`, or `MemTotal` when unlimited), CPU from `cpu.stat`, I/O from `io.stat`, network
-  from `/proc/net/dev` without `lo`.
+  from `/proc/net/dev` without `lo`. A container without a cgroup v2 hierarchy (gVisor gives it none)
+  is sampled from `/proc` instead: the resident memory, CPU time (with that of waited-for children) and
+  storage I/O of the processes in its PID namespace (the last counters of an exited process are kept,
+  since the shim cannot read the I/O it inherits as their parent), and the limit from `MemTotal`, which
+  gVisor sets to the sandbox's limit at boot and does not change on an in-place resize. There is then no
+  `oom_kill` counter.
 
 **`ProcessEnvironment` mapping** (`internal/agent/shimenv`):
 
@@ -762,10 +776,11 @@ status:
     - type: AgentRelocating      # True while the agent pod moves to the game pod's node: WaitingForWork, Relocating; False: SameNode, NoGamePod (§7.7)
     - type: InstallPrepared      # agent holds the install lock for spec.install.generation
     - type: Installed            # True once a generation finished; reason Succeeded or Failed
-    - type: ResizePending        # in-place resize of the game pod deferred, infeasible or needing a recreate
+    - type: ResizePending        # in-place resize of the game pod deferred, infeasible, failed or needing a recreate
     - type: RecreatePending      # pod recreate waiting for the process to be offline: TemplateChanged, AgentTemplateChanged, RestartRequested, ResizeNeedsRecreate, SharedIPNodeMismatch, SharedIPPortsOutdated (§9.3); TransportChanged: pods of the other tls setting being replaced without waiting (§12.6)
     - type: NodeLost             # a pod Terminating on a NotReady node (with failover.forceDeleteAfter, §14)
     - type: DiskShrinkRefused    # Panel disk_space below the PVC size
+    - type: RuntimeClassReady    # present while the class names a RuntimeClass; False (NotFound) while one is missing
     - type: Orphaned             # set by the gateway when the Panel no longer lists the server (§13)
 ```
 
@@ -803,7 +818,7 @@ spec:
   network:
     enabled: true                 # per-server NetworkPolicy
     blockedEgressCIDRs: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10]   # excluded from internet egress
-    nodeCIDRs: []                 # node addresses admitted on the agent port (kubelet probes)
+    nodeCIDRs: []                 # node addresses admitted on the agent and readiness ports (kubelet probes)
     inClusterEgress:
       gameServers: true           # game pods may reach other game pods (proxies such as Velocity)
       additional: []              # e.g. [{cidr: 10.43.0.0/16, ports: [9000]}] for an in-cluster S3
@@ -848,6 +863,8 @@ spec:
   suspendScalesToZero: false      # also run no agent pod for a suspended server
   nodeSelector: {}                # both pods and install Jobs
   tolerations: []                 # both pods and install Jobs
+  runtimeClassName: ""            # both pods and install Jobs, e.g. gvisor
+  # agentRuntimeClassName:        # agent pods instead; "" = node default, unset = runtimeClassName
   priorityClassName: ""           # game pods
   agentPriorityClassName: pelican-agent   # agent pods; the chart's PriorityClass, above game pods (§7.7)
 ```
@@ -894,6 +911,7 @@ spec:
     seccompProfile: {type: RuntimeDefault}
   imagePullSecrets: <class pullSecrets>
   nodeSelector / tolerations: <class>
+  runtimeClassName: <class runtimeClassName>   # unset when empty
 ```
 
 **Agent pod** (`gs-<uuid>-agent-0`):
@@ -902,6 +920,7 @@ spec:
 spec:
   serviceAccountName: pelican-agent
   priorityClassName: <class agentPriorityClassName>
+  runtimeClassName: <class agentRuntimeClassName, else runtimeClassName>   # unset when empty
   initContainers:
     - name: prepare
       image: <class images.shim>
@@ -956,7 +975,7 @@ spec:
   containers:
     - name: game
       image: <game image>                       # digest-pinned (below)
-      command: ["/pelican/bin/shim", "run", "--agent", "gs-<uuid>-agent:8082", "--argv-file", "/pelican/etc/argv", "--dir", "/home/container",
+      command: ["/pelican/bin/shim", "run", "--agent", "gs-<uuid>-agent:8082", "--ready-addr", ":<ready port>", "--argv-file", "/pelican/etc/argv", "--dir", "/home/container",
                 "--grace-period", "<terminationGracePeriodSeconds>s",
                 "--agent-ca", "/pelican/tls/ca.crt",          # with tls.enabled
                 "--"]
@@ -964,7 +983,7 @@ spec:
       ports: <allocation ports, TCP+UDP>        # named t<port>-<uuid prefix> / u<port>-<uuid prefix>; + hostPort in HostPort mode
       resources: <§11>
       resizePolicy: [{resourceName: cpu, restartPolicy: NotRequired}, {resourceName: memory, restartPolicy: NotRequired}]
-      readinessProbe: {exec: {command: ["/pelican/bin/shim", "ready"]}, periodSeconds: 5, failureThreshold: 1}
+      readinessProbe: {tcpSocket: {port: <ready port>}, periodSeconds: 5, failureThreshold: 1}   # 8083 unless an allocation takes it; never exec: it would carry the shim token
       securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
       env:
         - {name: HOME, value: /home/container}
@@ -1047,7 +1066,7 @@ agents never open the volume at once.
 
 | Change | Operator action |
 |---|---|
-| `build.memory_limit/cpu_limit` | With a game pod: patch its `resize` subresource. `Infeasible` or `Deferred` sets `ResizePending`. Removing a limit (Panel "unlimited") cannot be applied in place: `ResizePending` (reason `RecreateRequired`) and `RecreatePending`. Without a game pod: nothing; the next start uses the new values |
+| `build.memory_limit/cpu_limit` | With a game pod: patch its `resize` subresource. `Infeasible` or `Deferred` sets `ResizePending`. A resize the kubelet failed to apply (`PodResizeInProgress` with reason `Error`, for example a runtime that cannot update a running container) sets `ResizePending` (reason `ResizeError`) and `RecreatePending`. Removing a limit (Panel "unlimited") cannot be applied in place: `ResizePending` (reason `RecreateRequired`) and `RecreatePending`. Without a game pod: nothing; the next start uses the new values |
 | `build.disk_space` | Expand the PVC; a smaller value sets `DiskShrinkRefused` |
 | `allocations`, `container.image`, server name, any other game pod template change | Update the exposure Service and the NetworkPolicies at once. With a game pod: `RecreatePending`; the game pod is deleted when the process is `offline` (§8.5), and a pod whose game container never started is replaced at once. Without one: nothing |
 | Agent pod template change (agent image, class agent resources, …) | `RecreatePending`; the agent pod is deleted when the process is `offline` and the agent has no in-flight work (§7.7) |
@@ -1719,6 +1738,9 @@ enforce the workload shapes:
 | Game pod, HostPort mode | `pelican-game-hostport` | the same policy with host ports allowed |
 | Install Job | `pelican-installer` | `pelican-installer-baseline`: no host network, PID or IPC; not privileged; no privilege escalation; no added capabilities; no `hostPort`; `automountServiceAccountToken: false`; only PVC, ConfigMap and emptyDir volumes |
 
+A third policy, `pelican-game-no-exec` (`admissionPolicies.denyGameExec`, on by default), denies `CONNECT`
+on `pods/exec` for game pods (`gs-<uuid>-0`): the exec'd process would carry the shim token (§6.4).
+
 - On OpenShift (`openshift.enabled`) the chart binds `openshift.gameSCC` (default `restricted-v2`) to the
   agent and both game ServiceAccounts and `openshift.installerSCC` (default `anyuid`) to the installer.
 - **UID pinning:** the class `runAsUser` is used as UID, GID and `fsGroup`, and install Jobs `chown` the
@@ -1730,7 +1752,7 @@ enforce the workload shapes:
 | Component | Permissions |
 |---|---|
 | Gateway | Servers namespace: `gameservers` get/list/watch/create/update/patch/delete; `gameservers/status` get/update/patch; `gameservers/finalizers` update; `configmaps`, `secrets` get/list/watch/create/update/patch; `pods` get/list/watch. Release namespace: `secrets` get on the SFTP host key Secret only (`gateway.sftp.hostKeySecret`), and create, which Kubernetes cannot limit by name. Cluster: `gameserverclasses`, `nodes` get/list/watch; MetalLB `ipaddresspools` get/list with `gateway.metallb.discoverPools` |
-| Operator | Servers namespace: `gameservers` (+ `status`, `finalizers`) get/list/watch/update/patch; `statefulsets`, `jobs`, `networkpolicies`, `persistentvolumeclaims`, `services`, `events` full; `pods` get/list/watch/patch/delete (patch keeps the shared-IP label of §9.3 current) and `pods/resize` update/patch; `secrets` get/list/watch/create/update/delete (delete: the agents' certificate Secrets once `tls.enabled` is off again, and the one cert-manager leaves behind for a deleted server); `configmaps` get/list/watch; `volumesnapshots` get/list/watch/create/delete; `leases`. With `tls.enabled` and cert-manager also cert-manager `certificates` get/create/update/delete. Release namespace: `leases`; `events` create/patch; with `tls.enabled` and without cert-manager, `secrets` get/update on the internal CA and gateway certificate Secrets only, and create, which Kubernetes cannot limit by name. Cluster: `gameserverclasses`, `nodes`, `namespaces` get/list/watch |
+| Operator | Servers namespace: `gameservers` (+ `status`, `finalizers`) get/list/watch/update/patch; `statefulsets`, `jobs`, `networkpolicies`, `persistentvolumeclaims`, `services`, `events` full; `pods` get/list/watch/patch/delete (patch keeps the shared-IP label of §9.3 current) and `pods/resize` update/patch; `secrets` get/list/watch/create/update/delete (delete: the agents' certificate Secrets once `tls.enabled` is off again, and the one cert-manager leaves behind for a deleted server); `configmaps` get/list/watch; `volumesnapshots` get/list/watch/create/delete; `leases`. With `tls.enabled` and cert-manager also cert-manager `certificates` get/create/update/delete. Release namespace: `leases`; `events` create/patch; with `tls.enabled` and without cert-manager, `secrets` get/update on the internal CA and gateway certificate Secrets only, and create, which Kubernetes cannot limit by name. Cluster: `gameserverclasses`, `nodes`, `namespaces` get/list/watch; `runtimeclasses` get |
 | Agent, game, installer ServiceAccounts | none; no ServiceAccount token is mounted in agent pods, game pods or install Jobs |
 
 ### 12.4 NetworkPolicies
@@ -1738,7 +1760,8 @@ enforce the workload shapes:
 - **Servers namespace:** default deny for ingress and egress.
 - **Game pod** (`gs-<uuid>`):
   - ingress on its allocation ports (TCP/UDP) from anywhere; client IPs are preserved by
-    `externalTrafficPolicy: Local`
+    `externalTrafficPolicy: Local`; on its readiness port from `network.nodeCIDRs` for kubelet probes on
+    CNIs without implicit host access
   - egress: DNS (53 and 5353, TCP and UDP) to any namespace; TCP 8082 to its own agent pod;
     `0.0.0.0/0` except link-local and `network.blockedEgressCIDRs` (by default the private and shared
     ranges `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and `100.64.0.0/10`, covering the usual pod,
@@ -1927,7 +1950,7 @@ node, so set `podDisruptionBudget.enabled: false` on single-node clusters.
   `InstallTimeout`, `InstallScriptMissing`; process: `Power`, `Synced`, `Suspended`,
   `GameContainerTerminated`; pod: `Recreate`, `Replace`, `Resized`, `AgentRelocating`, `SharedIPMove`, `SharedIPPorts`, `ForceDelete`,
   `LegacyPodDeleted`, `LegacyPowerAdopted`, `ClassNotFound`, `DigestLookupFailed`, `EntrypointLookupFailed`; storage:
-  `VolumeExpanded`, `ResizeFailed`, `SnapshotCreated`, `SnapshotFailed`, `InvalidSnapshotSchedule`,
+  `VolumeExpanded`, `ResizeFailed`, `RuntimeClassNotFound`, `SnapshotCreated`, `SnapshotFailed`, `InvalidSnapshotSchedule`,
   `VolumeRetained`; TLS: `CertificateRenewed`, `CertificateSecretKept`; deletion: `AgentDeleteFailed`, `AgentKillFailed`);
   conditions (§7.2).
 - **Gateway:** `GET /api/diagnostics` (§5.2) and `GET /healthz`.

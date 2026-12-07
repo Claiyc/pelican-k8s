@@ -84,6 +84,9 @@ type GameServerReconciler struct {
 	// agents' certificates (ARCHITECTURE.md 12.6); AgentTransport then
 	// carries the operator's certificate from its mounted Secret.
 	CertManager *certs.CertManager
+
+	// runtimeClasses remembers the RuntimeClasses recently seen to exist.
+	runtimeClasses runtimeClassSeen
 }
 
 // reader returns Reader, or the client when unset (tests).
@@ -171,7 +174,7 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 
-	err := r.reconcile(s)
+	err := r.reconcile(s) //nolint:contextcheck // the scope carries the reconcile context, as for every other step
 	if errors.Is(err, errExposureBlocked) {
 		err = nil
 	} else if err != nil {
@@ -204,6 +207,7 @@ func (r *GameServerReconciler) reconcile(s *scope) error {
 	if err := r.loadClassAndSettings(s); err != nil {
 		return err
 	}
+	r.checkRuntimeClasses(s)
 	if gone, err := r.migrateLegacy(s); err != nil || !gone {
 		return err
 	}
@@ -959,6 +963,30 @@ func nodeReady(n *corev1.Node) bool {
 		}
 	}
 	return false
+}
+
+// resizeFailed reports an in-place resize the kubelet failed to apply, with
+// its message. A resize still pending (Deferred or Infeasible) is newer than
+// such an error and keeps waiting in place, so it wins; so does a resize the
+// kubelet has not seen yet: an error observed for an older pod generation
+// belongs to an earlier resize.
+func resizeFailed(pod *corev1.Pod) (string, bool) {
+	msg, failed := "", false
+	for _, c := range pod.Status.Conditions {
+		if c.Status != corev1.ConditionTrue {
+			continue
+		}
+		switch {
+		case c.Type == corev1.PodResizePending:
+			return "", false
+		case c.Type == corev1.PodResizeInProgress && c.Reason == corev1.PodReasonError:
+			if c.ObservedGeneration != 0 && c.ObservedGeneration < pod.Generation {
+				continue
+			}
+			msg, failed = c.Message, true
+		}
+	}
+	return msg, failed
 }
 
 func resizeDeferred(pod *corev1.Pod) string {

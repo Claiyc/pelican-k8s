@@ -1,5 +1,7 @@
 // Package cgroup samples resource usage of the container's own cgroup (v2)
 // and network namespace, mirroring what Wings derives from Docker stats.
+// Where the container has no cgroup v2 hierarchy, as under gVisor, it sums
+// the container's processes in /proc instead.
 package cgroup
 
 import (
@@ -21,6 +23,15 @@ type Reader struct {
 	Root    string
 	NetDev  string
 	MemInfo string
+	// Proc is the procfs root (normally /proc). With UseProc set, memory, CPU
+	// and disk I/O come from the processes there instead of the cgroup.
+	Proc    string
+	UseProc bool
+
+	// ioSeen holds each process's last storage counters, and ioGone those of
+	// processes that have exited (see procSample).
+	ioSeen map[string]ioPair
+	ioGone ioPair
 
 	prevCPUUsec uint64
 	prevAt      time.Time
@@ -28,7 +39,7 @@ type Reader struct {
 
 // New returns a reader for the container's own cgroup.
 func New() *Reader {
-	return &Reader{Root: "/sys/fs/cgroup", NetDev: "/proc/net/dev", MemInfo: "/proc/meminfo"}
+	return &Reader{Root: "/sys/fs/cgroup", NetDev: "/proc/net/dev", MemInfo: "/proc/meminfo", Proc: "/proc"}
 }
 
 // Available reports whether a cgroup v2 hierarchy is readable at Root.
@@ -46,19 +57,29 @@ func (r *Reader) Sample(startedAt time.Time) *protocol.Stats {
 		st.UptimeMillis = now.Sub(startedAt).Milliseconds()
 	}
 
-	cur := readUint(filepath.Join(r.Root, "memory.current"))
-	inactive := readKeyed(filepath.Join(r.Root, "memory.stat"))["inactive_file"]
-	if inactive < cur {
-		st.MemoryBytes = cur - inactive
-	} else {
-		st.MemoryBytes = cur
-	}
-	st.MemoryLimitBytes = readUint(filepath.Join(r.Root, "memory.max"))
-	if st.MemoryLimitBytes == 0 {
+	var usage uint64
+	if r.UseProc {
+		var p procTotals
+		p, usage = r.procSample()
+		st.MemoryBytes = p.rss
 		st.MemoryLimitBytes = r.totalMemory()
+		st.DiskReadBytes, st.DiskWrite = p.read, p.write
+	} else {
+		cur := readUint(filepath.Join(r.Root, "memory.current"))
+		inactive := readKeyed(filepath.Join(r.Root, "memory.stat"))["inactive_file"]
+		if inactive < cur {
+			st.MemoryBytes = cur - inactive
+		} else {
+			st.MemoryBytes = cur
+		}
+		st.MemoryLimitBytes = readUint(filepath.Join(r.Root, "memory.max"))
+		if st.MemoryLimitBytes == 0 {
+			st.MemoryLimitBytes = r.totalMemory()
+		}
+		usage = readKeyed(filepath.Join(r.Root, "cpu.stat"))["usage_usec"]
+		st.DiskReadBytes, st.DiskWrite = r.io()
 	}
 
-	usage := readKeyed(filepath.Join(r.Root, "cpu.stat"))["usage_usec"]
 	if !r.prevAt.IsZero() && usage >= r.prevCPUUsec {
 		wall := now.Sub(r.prevAt).Microseconds()
 		if wall > 0 {
@@ -69,13 +90,15 @@ func (r *Reader) Sample(startedAt time.Time) *protocol.Stats {
 	r.prevCPUUsec = usage
 	r.prevAt = now
 
-	st.DiskReadBytes, st.DiskWrite = r.io()
 	st.NetworkRx, st.NetworkTx = r.net()
 	return st
 }
 
-// OOMKills returns the oom_kill counter of memory.events.
+// OOMKills returns the oom_kill counter of memory.events; 0 without a cgroup.
 func (r *Reader) OOMKills() uint64 {
+	if r.UseProc {
+		return 0
+	}
 	return readKeyed(filepath.Join(r.Root, "memory.events"))["oom_kill"]
 }
 

@@ -283,6 +283,13 @@ defaultClass:
       preferAgentNode: true
     nodeSelector: {}
     tolerations: []
+    # RuntimeClass of agent pods, game pods and install Jobs, for example
+    # gvisor. Empty uses the node's default runtime.
+    runtimeClassName: ""
+    # RuntimeClass of agent pods instead of runtimeClassName: "" puts them on
+    # the node's default runtime, a name on that RuntimeClass. Unset (the
+    # default) follows runtimeClassName.
+    # agentRuntimeClassName: ""
     priorityClassName: ""
 
 # More GameServerClasses, keyed by name, each the default class with some fields
@@ -302,6 +309,10 @@ extraClasses: {}
 # volume allow-list of install Jobs (ValidatingAdmissionPolicy, Kubernetes >= 1.30).
 admissionPolicies:
   enabled: true
+  # Deny kubectl exec into game pods: the exec'd process would carry the shim
+  # token where the game process can read it. kubectl debug --target=game is
+  # the way in (docs/operations.md).
+  denyGameExec: true
 
 # NetworkPolicies: default deny and install-Job egress in the servers namespace,
 # plus the gateway's ingress policy.

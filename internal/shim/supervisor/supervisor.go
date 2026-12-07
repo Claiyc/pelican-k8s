@@ -48,8 +48,13 @@ type Options struct {
 	// is read on every dial, so a renewed bundle needs no restart.
 	AgentCA string
 	// ReadyFile is present exactly while the agent reports the process as
-	// running; the container's readiness probe checks it. Empty disables it.
+	// running. Empty disables it.
 	ReadyFile string
+	// ReadyAddr is a TCP address the shim listens on exactly while ReadyFile
+	// would be present; the game container's tcpSocket readiness probe dials
+	// it. An exec probe would run with the container environment, which holds
+	// the shim token. Empty disables it.
+	ReadyAddr string
 	// GracePeriod is the pod's termination grace period. On SIGTERM the shim
 	// applies the stop configuration and sends SIGTERM to the process group
 	// TermLead before the grace period ends, then SIGKILL after KillGrace.
@@ -105,6 +110,12 @@ type Supervisor struct {
 	conns map[*conn]struct{}
 
 	childExit chan childExit
+	readyMu   sync.Mutex
+	readyLn   net.Listener
+	// readyWant is whether the listener should be open; readyRetrying is set
+	// while a goroutine retries a listen that failed (the port was taken).
+	readyWant     bool
+	readyRetrying bool
 	// spawnMu makes "spawn the child and record its pid" atomic towards the
 	// reaper, which must know the supervised pid before it may reap it.
 	spawnMu sync.Mutex
@@ -270,8 +281,10 @@ func StopSignal(value string) unix.Signal {
 	}
 }
 
-// setReady creates or removes the readiness file.
+// setReady creates or removes the readiness file and opens or closes the
+// readiness listener.
 func (s *Supervisor) setReady(ready bool) {
+	s.setReadyListener(ready)
 	if s.o.ReadyFile == "" {
 		return
 	}
@@ -283,6 +296,89 @@ func (s *Supervisor) setReady(ready bool) {
 	}
 	if err := os.Remove(s.o.ReadyFile); err != nil && !errors.Is(err, os.ErrNotExist) {
 		s.log.Warn("cannot remove the readiness file", "path", s.o.ReadyFile, "error", err)
+	}
+}
+
+// setReadyListener listens on ReadyAddr while ready. The probe only needs the
+// TCP handshake, so each connection is accepted and closed at once. It must be
+// accepted: a connection the peer has closed still holds its place in the
+// accept queue, and once the queue (net.core.somaxconn) is full every later
+// probe times out.
+func (s *Supervisor) setReadyListener(ready bool) {
+	if s.o.ReadyAddr == "" {
+		return
+	}
+	s.readyMu.Lock()
+	defer s.readyMu.Unlock()
+	s.readyWant = ready
+	if !ready {
+		if s.readyLn != nil {
+			_ = s.readyLn.Close()
+			s.readyLn = nil
+		}
+		return
+	}
+	if s.readyLn != nil || s.readyRetrying {
+		return
+	}
+	if err := s.listenReadyLocked(); err != nil {
+		// Another process holds the port, for example the game on a port
+		// no allocation names. Keep trying while the process should be
+		// ready, rather than until the next state change.
+		s.log.Warn("cannot open the readiness listener; retrying", "addr", s.o.ReadyAddr, "error", err)
+		s.readyRetrying = true
+		go s.retryReadyListener()
+	}
+}
+
+// readyRetryInterval is the pause between attempts to open a readiness
+// listener whose port was taken. A variable for tests.
+var readyRetryInterval = 5 * time.Second
+
+func (s *Supervisor) listenReadyLocked() error {
+	ln, err := net.Listen("tcp", s.o.ReadyAddr)
+	if err != nil {
+		return err
+	}
+	s.readyLn = ln
+	go closeAccepted(ln)
+	return nil
+}
+
+// retryReadyListener opens the readiness listener once its port is free, or
+// gives up when the process should no longer be ready.
+func (s *Supervisor) retryReadyListener() {
+	for {
+		time.Sleep(readyRetryInterval)
+		s.readyMu.Lock()
+		if !s.readyWant || s.readyLn != nil {
+			s.readyRetrying = false
+			s.readyMu.Unlock()
+			return
+		}
+		if err := s.listenReadyLocked(); err == nil {
+			s.readyRetrying = false
+			s.readyMu.Unlock()
+			s.log.Info("readiness listener open", "addr", s.o.ReadyAddr)
+			return
+		}
+		s.readyMu.Unlock()
+	}
+}
+
+// closeAccepted accepts and closes connections until ln is closed.
+func closeAccepted(ln net.Listener) {
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			// A transient error such as EMFILE: back off instead of spinning.
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		_ = c.Close()
 	}
 }
 

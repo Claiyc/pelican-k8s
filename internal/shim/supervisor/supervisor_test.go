@@ -3,9 +3,11 @@ package supervisor
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -319,12 +321,30 @@ func TestShutdownWithoutProcessIsImmediate(t *testing.T) {
 
 // The readiness file follows the state the agent pushes, and only while a
 // process runs.
+// The readiness file and the readiness listener follow the same state; the
+// game container's tcpSocket probe dials the listener.
 func TestReadyFile(t *testing.T) {
 	ready := filepath.Join(t.TempDir(), "ready")
-	c, _, _, _ := startWith(t, Options{Argv: []string{"/bin/sh", "-c", `read line; exit 0`}, ReadyFile: ready, PodUID: "pod-7"})
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := free.Addr().String()
+	_ = free.Close()
+	c, _, _, _ := startWith(t, Options{Argv: []string{"/bin/sh", "-c", `read line; exit 0`}, ReadyFile: ready, ReadyAddr: addr, PodUID: "pod-7"})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	exists := func() bool { _, err := os.Stat(ready); return err == nil }
+	exists := func() bool {
+		_, statErr := os.Stat(ready)
+		conn, dialErr := net.DialTimeout("tcp", addr, time.Second)
+		if dialErr == nil {
+			_ = conn.Close()
+		}
+		if (statErr == nil) != (dialErr == nil) {
+			t.Fatalf("readiness file (%v) and listener (%v) disagree", statErr, dialErr)
+		}
+		return statErr == nil
+	}
 
 	if err := c.State(ctx, "running"); err != nil {
 		t.Fatal(err)
@@ -357,6 +377,122 @@ func TestReadyFile(t *testing.T) {
 	waitEvent(t, c, protocol.TypeExited, 5*time.Second)
 	if exists() {
 		t.Fatal("ready after the process exited")
+	}
+}
+
+// The readiness listener must accept and close each probe connection: a
+// connection left in the accept queue keeps its slot after the peer closes,
+// so a listener that never accepts fails every probe once the queue is full
+// (net.core.somaxconn probes, about 5.7 hours at a 5-second period).
+func TestReadyListenerAcceptsAndCloses(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { closeAccepted(ln); close(done) }()
+	for i := 0; i < 3; i++ {
+		conn, err := net.DialTimeout("tcp", ln.Addr().String(), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if _, err := conn.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+			t.Fatalf("probe connection %d: read %v, want EOF from the shim closing it", i, err)
+		}
+		_ = conn.Close()
+	}
+	_ = ln.Close()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("closeAccepted did not return after the listener closed")
+	}
+}
+
+// A port the shim cannot listen on leaves it unready instead of failing, and
+// the listener opens once the port is free, without another state change.
+func TestReadyListenerPortTaken(t *testing.T) {
+	old := readyRetryInterval
+	readyRetryInterval = 20 * time.Millisecond
+	t.Cleanup(func() { readyRetryInterval = old })
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(Options{ReadyAddr: taken.Addr().String(), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	s.setReadyListener(true)
+	open := func() bool {
+		s.readyMu.Lock()
+		defer s.readyMu.Unlock()
+		return s.readyLn != nil
+	}
+	if open() {
+		t.Fatal("a listener on a port in use")
+	}
+	_ = taken.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for !open() {
+		if time.Now().After(deadline) {
+			t.Fatal("the listener did not open once the port was free")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	s.setReadyListener(false)
+	if open() {
+		t.Fatal("the listener stays open while not ready")
+	}
+}
+
+// A retry stops when the process is no longer meant to be ready.
+func TestReadyListenerRetryStopsWhenUnready(t *testing.T) {
+	old := readyRetryInterval
+	readyRetryInterval = 20 * time.Millisecond
+	t.Cleanup(func() { readyRetryInterval = old })
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	s := New(Options{ReadyAddr: taken.Addr().String(), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	s.setReadyListener(true)
+	s.setReadyListener(false)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		s.readyMu.Lock()
+		retrying := s.readyRetrying
+		s.readyMu.Unlock()
+		if !retrying {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the retry goes on while not ready")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// flakyListener fails its first Accept with a transient error, then reports
+// itself closed.
+type flakyListener struct {
+	net.Listener
+	calls int
+}
+
+func (l *flakyListener) Accept() (net.Conn, error) {
+	l.calls++
+	if l.calls == 1 {
+		return nil, errors.New("accept: too many open files")
+	}
+	return nil, net.ErrClosed
+}
+
+// A transient Accept error does not end the accept loop; a closed listener does.
+func TestCloseAcceptedRetriesTransientErrors(t *testing.T) {
+	l := &flakyListener{}
+	closeAccepted(l)
+	if l.calls != 2 {
+		t.Fatalf("Accept called %d times, want a retry after the transient error", l.calls)
 	}
 }
 
