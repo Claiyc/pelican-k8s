@@ -159,3 +159,28 @@ func TestCPUTicksMalformed(t *testing.T) {
 		t.Errorf("absent /proc: %+v %d", tot, usec)
 	}
 }
+
+// Storage I/O does not go backwards when a process exits (its I/O moves to a
+// parent whose counters the shim cannot read) or when its PID is reused.
+func TestProcIOKeepsExitedProcesses(t *testing.T) {
+	proc := filepath.Join(t.TempDir(), "proc")
+	stat := statLine("1", "shim", 0, 0, 0, 0)
+	writeProc(t, proc, "1", stat, "1 1 0 0 0 0 0\n", "")
+	writeProc(t, proc, "42", statLine("42", "game", 0, 0, 0, 0), "1 1 0 0 0 0 0\n", "read_bytes: 1000\nwrite_bytes: 300\n")
+	r := &Reader{Proc: proc, UseProc: true}
+	if tot, _ := r.procSample(); tot.read != 1000 || tot.write != 300 {
+		t.Fatalf("first sample %+v", tot)
+	}
+	if err := os.RemoveAll(filepath.Join(proc, "42")); err != nil {
+		t.Fatal(err)
+	}
+	writeProc(t, proc, "43", statLine("43", "game", 0, 0, 0, 0), "1 1 0 0 0 0 0\n", "read_bytes: 500\nwrite_bytes: 0\n")
+	if tot, _ := r.procSample(); tot.read != 1500 || tot.write != 300 {
+		t.Fatalf("after the game restarted: %+v, want 1500/300", tot)
+	}
+	// PID 43 reused by a new process with smaller counters.
+	writeProc(t, proc, "43", statLine("43", "game", 0, 0, 0, 0), "1 1 0 0 0 0 0\n", "read_bytes: 20\nwrite_bytes: 0\n")
+	if tot, _ := r.procSample(); tot.read != 1520 || tot.write != 300 {
+		t.Fatalf("after a PID was reused: %+v, want 1520/300", tot)
+	}
+}

@@ -11,6 +11,9 @@ import (
 // every architecture Linux and gVisor run on.
 const userHZ = 100
 
+// ioPair is a process's storage counters from /proc/<pid>/io.
+type ioPair struct{ read, write uint64 }
+
 // procTotals sums the processes of the container's PID namespace.
 type procTotals struct {
 	rss         uint64 // resident bytes
@@ -21,6 +24,13 @@ type procTotals struct {
 // CPU time in microseconds. Each process counts its own CPU time and that of
 // the children it has waited for, so the time of exited processes stays in
 // the sum: the shim, as PID 1, waits for the game and for orphans.
+//
+// Storage I/O cannot be counted that way: a reaped child's I/O moves to its
+// parent's /proc/<pid>/io, and the shim's own is closed to it once it is
+// non-dumpable. So each process's last counters are remembered, and those of
+// a process that is gone (or whose counters fell: a new process with its PID)
+// are kept in a running total, which keeps the sum from going backwards. I/O
+// a process did after the last sample before it exited is not counted.
 func (r *Reader) procSample() (procTotals, uint64) {
 	var t procTotals
 	var ticks uint64
@@ -29,6 +39,7 @@ func (r *Reader) procSample() (procTotals, uint64) {
 		return t, 0
 	}
 	page := uint64(os.Getpagesize()) //nolint:gosec // a page size is positive
+	seen := map[string]ioPair{}
 	for _, e := range entries {
 		if _, err := strconv.Atoi(e.Name()); err != nil || !e.IsDir() {
 			continue
@@ -36,9 +47,21 @@ func (r *Reader) procSample() (procTotals, uint64) {
 		dir := filepath.Join(r.Proc, e.Name())
 		ticks += cpuTicks(filepath.Join(dir, "stat"))
 		t.rss += residentPages(filepath.Join(dir, "statm")) * page
-		io := readColonKeyed(filepath.Join(dir, "io"))
-		t.read += io["read_bytes"]
-		t.write += io["write_bytes"]
+		if io := readColonKeyed(filepath.Join(dir, "io")); len(io) > 0 {
+			seen[e.Name()] = ioPair{io["read_bytes"], io["write_bytes"]}
+		}
+	}
+	for pid, last := range r.ioSeen {
+		if cur, ok := seen[pid]; !ok || cur.read < last.read || cur.write < last.write {
+			r.ioGone.read += last.read
+			r.ioGone.write += last.write
+		}
+	}
+	r.ioSeen = seen
+	t.read, t.write = r.ioGone.read, r.ioGone.write
+	for _, cur := range seen {
+		t.read += cur.read
+		t.write += cur.write
 	}
 	return t, ticks * 1_000_000 / userHZ
 }

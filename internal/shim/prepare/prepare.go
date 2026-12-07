@@ -105,8 +105,9 @@ func copySelf(dst string) error {
 	// Readable: gVisor loads a binary by reading it and refuses an
 	// execute-only one. The token stays closed to the game process without
 	// it: no probe of the game container executes anything, and the shim,
-	// the only process with the token, is non-dumpable before it reads it
-	// and before any game process exists (ARCHITECTURE.md 6.4).
+	// the only process with the token, makes itself non-dumpable before it
+	// reads it and before any game process exists, while it is alone in the
+	// container's PID namespace (ARCHITECTURE.md 6.4).
 	if err := out.Chmod(0o555); err != nil {
 		out.Close()
 		return err

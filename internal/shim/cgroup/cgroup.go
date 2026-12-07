@@ -28,6 +28,11 @@ type Reader struct {
 	Proc    string
 	UseProc bool
 
+	// ioSeen holds each process's last storage counters, and ioGone those of
+	// processes that have exited (see procSample).
+	ioSeen map[string]ioPair
+	ioGone ioPair
+
 	prevCPUUsec uint64
 	prevAt      time.Time
 }

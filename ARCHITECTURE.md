@@ -547,9 +547,12 @@ challenge: each side sends a nonce and answers the other's with HMAC-SHA256 keye
 The shim also sends its pod UID. The agent hands only authenticated connections to Wings, and a newer
 one replaces the previous one; the shim takes commands only from an authenticated agent. The
 NetworkPolicies admit the port only between a server's own two pods (§12.4). The shim is the only
-process that ever holds the token: it sets `PR_SET_DUMPABLE=0` before it reads the token, and it is
-PID 1, so no game process exists yet. A process with the same UID and no capabilities therefore cannot
-read its memory, `/proc/<pid>/environ` or `/proc/<pid>/fd`. The shim removes the token from the
+process that ever holds the token. The token is in its environment from exec, and the shim stays
+dumpable until it sets `PR_SET_DUMPABLE=0`, first thing in `shim run` and before it reads the token.
+In that window nothing else can be in the game container's PID namespace: the init containers have
+exited, and the game pod shares no process namespace and has no sidecar (a render test keeps it so).
+Afterwards a process with the same UID and no capabilities cannot read its memory,
+`/proc/<pid>/environ` or `/proc/<pid>/fd`. The shim removes the token from the
 environment it gives the game process, and no probe of the game container executes anything, because an
 exec probe would run with the container's environment and stay dumpable. For the same reason the
 admission policy `pelican-game-no-exec` (§12.2) denies `kubectl exec` into game pods; `kubectl debug
@@ -616,8 +619,10 @@ events:
   from `memory.max`, or `MemTotal` when unlimited), CPU from `cpu.stat`, I/O from `io.stat`, network
   from `/proc/net/dev` without `lo`. A container without a cgroup v2 hierarchy (gVisor gives it none)
   is sampled from `/proc` instead: the resident memory, CPU time (with that of waited-for children) and
-  storage I/O of the processes in its PID namespace, the limit from `MemTotal`, which gVisor sets to
-  the sandbox's limit. There is then no `oom_kill` counter.
+  storage I/O of the processes in its PID namespace (the last counters of an exited process are kept,
+  since the shim cannot read the I/O it inherits as their parent), and the limit from `MemTotal`, which
+  gVisor sets to the sandbox's limit at boot and does not change on an in-place resize. There is then no
+  `oom_kill` counter.
 
 **`ProcessEnvironment` mapping** (`internal/agent/shimenv`):
 

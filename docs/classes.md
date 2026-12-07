@@ -273,7 +273,9 @@ overhead:
   sandbox OOM-killed: the game container restarts with `OOMKilled`, which the
   GameServer's `status.process.lastExit` reports, as under runc.
 - A raised memory limit applies to a running game in place, as under runc,
-  although `MemTotal` inside the sandbox keeps its size from boot.
+  although `MemTotal` inside the sandbox keeps its size from boot. The memory
+  limit the shim reports to Wings comes from `MemTotal`, so it shows the old
+  value until the game pod is recreated.
 - gVisor costs most on system calls and storage: in the placement suite's
   rough timings on a CI runner, a loop of one-byte reads and writes takes about
   20 times as long as under runc, writing and syncing a file on the server

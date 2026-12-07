@@ -137,14 +137,9 @@ if env | grep -q '^PELICAN_SHIM_TOKEN='; then echo "debug-token=present"; else e
 	if !strings.Contains(report, "debug-token=absent") {
 		t.Error("the debug container's environment holds the shim token")
 	}
-	if strings.Contains(report, "shim=\n") && strings.Contains(report, "game-process=invisible") {
-		// The runtime gave the ephemeral container no view of the game
-		// container's processes: nothing more to check from here.
-		if e.runtime == "runc" {
-			t.Fatal("the debug container does not see the game container's processes")
-		}
-		t.Logf("%s: the debug container does not share the game container's process namespace", e.runtime)
-		return
+	// docs/operations.md promises --target for both runtimes.
+	if strings.Contains(report, "shim=\n") || strings.Contains(report, "game-process=invisible") {
+		t.Fatalf("%s: the debug container does not see the game container's processes", e.runtime)
 	}
 	for _, want := range []string{"shim-environ=denied", "game-token=absent"} {
 		if !strings.Contains(report, want) {

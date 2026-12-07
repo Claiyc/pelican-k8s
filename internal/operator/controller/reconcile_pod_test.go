@@ -279,6 +279,23 @@ func TestReconcileResizeErrorWithPendingResizeWaits(t *testing.T) {
 	}
 }
 
+// An error the kubelet reported for an older pod generation belongs to an
+// earlier resize: the one just patched has not been tried yet.
+func TestReconcileResizeErrorOfAnOlderGenerationWaits(t *testing.T) {
+	h := newPodHarness(t, true, newClass(), interceptor.Funcs{})
+	h.pod.Generation = 3
+	h.pod.Status.Conditions = append(h.pod.Status.Conditions, corev1.PodCondition{
+		Type: corev1.PodResizeInProgress, Status: corev1.ConditionTrue, Reason: corev1.PodReasonError, ObservedGeneration: 2, Message: "old failure",
+	})
+	if h.r.reconcileResize(h.s, h.pod) {
+		t.Fatal("an error of an earlier resize must not recreate the pod")
+	}
+	h.pod.Status.Conditions[len(h.pod.Status.Conditions)-1].ObservedGeneration = 3
+	if !h.r.reconcileResize(h.s, h.pod) {
+		t.Fatal("an error of the current resize asks for a new pod")
+	}
+}
+
 func TestReconcileResizeApplies(t *testing.T) {
 	h := newPodHarness(t, true, newClass(), interceptor.Funcs{})
 	h.updateGS(func(gs *v1alpha1.GameServer) {

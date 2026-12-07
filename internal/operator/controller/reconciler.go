@@ -967,7 +967,9 @@ func nodeReady(n *corev1.Node) bool {
 
 // resizeFailed reports an in-place resize the kubelet failed to apply, with
 // its message. A resize still pending (Deferred or Infeasible) is newer than
-// such an error and keeps waiting in place, so it wins.
+// such an error and keeps waiting in place, so it wins; so does a resize the
+// kubelet has not seen yet: an error observed for an older pod generation
+// belongs to an earlier resize.
 func resizeFailed(pod *corev1.Pod) (string, bool) {
 	msg, failed := "", false
 	for _, c := range pod.Status.Conditions {
@@ -978,6 +980,9 @@ func resizeFailed(pod *corev1.Pod) (string, bool) {
 		case c.Type == corev1.PodResizePending:
 			return "", false
 		case c.Type == corev1.PodResizeInProgress && c.Reason == corev1.PodReasonError:
+			if c.ObservedGeneration != 0 && c.ObservedGeneration < pod.Generation {
+				continue
+			}
 			msg, failed = c.Message, true
 		}
 	}

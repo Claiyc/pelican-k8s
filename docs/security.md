@@ -35,7 +35,9 @@ bound to their ServiceAccounts; a second policy limits install pods to PVC,
 ConfigMap and emptyDir volumes and forbids host ports, added capabilities and
 privilege escalation. A third denies `kubectl exec` into game pods, whose
 processes would carry the shim token where the game process can read it;
-`kubectl debug --target=game` is the way in (docs/operations.md).
+`kubectl debug --target=game` is the way in (docs/operations.md). Admission
+does not see exec sent to the kubelet directly (`nodes/proxy`), which only
+cluster administrators should be able to use.
 
 On OpenShift the same split maps to SCCs (`restricted-v2` for game and agent
 pods with the namespace UID range, `anyuid` for the installer).
@@ -129,7 +131,7 @@ off when servers must not reach each other. Every connection to the shim port
 must answer a challenge keyed
 with the shim token. Only the shim carries the token in its environment, and it
 makes itself non-dumpable before it reads the token and before it starts the
-game; the readiness probe connects to the shim instead of executing anything in
+game (until then it is the only process in the game container's PID namespace); the readiness probe connects to the shim instead of executing anything in
 the container, and the shim removes the token from the game's environment. The game process cannot read the token and cannot pose as
 the shim: process state, stats and exit codes come
 from the shim. It cannot reach the gateway, the operator, its agent's Wings API

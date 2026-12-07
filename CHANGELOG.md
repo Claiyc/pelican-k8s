@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Upgrade notes
+* Game pods are recreated once each server's process is offline: the readiness probe and the shim's flags change. A GameServerClass managed outside the chart must use this release's shim image (`spec.images.shim`), since an older shim refuses the new `--ready-addr` flag.
+* `kubectl exec` into game pods is denied by default (`admissionPolicies.denyGameExec`); use `kubectl debug --target=game` (docs/operations.md).
+
 ### Added
 * `runtimeClassName` on `GameServerClass` (chart `defaultClass.spec.runtimeClassName`), applied to game pods, agent pods and install Jobs, for a sandboxed runtime such as gVisor.
 * `agentRuntimeClassName` on `GameServerClass` puts agent pods on another RuntimeClass, or the node's default runtime, than `runtimeClassName`.

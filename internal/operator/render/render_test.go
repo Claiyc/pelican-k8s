@@ -1083,3 +1083,22 @@ func TestSharedIPNodePin(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// The shim is dumpable from its exec until its prctl, with the token in its
+// environment. That is safe only while nothing else can be in the game
+// container's PID namespace then: no shared process namespace, no sidecars
+// (ARCHITECTURE.md 6.4).
+func TestGamePodSharesNoProcessNamespace(t *testing.T) {
+	spec := GamePodTemplate(testInput(t, nil)).Spec
+	if spec.ShareProcessNamespace != nil && *spec.ShareProcessNamespace {
+		t.Fatal("the game pod must not share its process namespace")
+	}
+	if len(spec.Containers) != 1 {
+		t.Fatalf("the game pod must run the game container alone, has %d containers", len(spec.Containers))
+	}
+	for _, c := range spec.InitContainers {
+		if c.RestartPolicy != nil && *c.RestartPolicy == corev1.ContainerRestartPolicyAlways {
+			t.Fatalf("init container %s is a sidecar", c.Name)
+		}
+	}
+}
