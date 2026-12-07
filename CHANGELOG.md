@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.6.0-beta1] - 2026-12-07
+
 ### Upgrade notes
 * Game pods are recreated once each server's process is offline: the readiness probe and the shim's flags change. A GameServerClass managed outside the chart must use this release's shim image (`spec.images.shim`), since an older shim refuses the new `--ready-addr` flag.
 * `kubectl exec` into game pods is denied by default (`admissionPolicies.denyGameExec`); use `kubectl debug --target=game` (docs/operations.md).
@@ -20,6 +22,9 @@ All notable changes to this project are documented here. The format follows
 * Under gVisor, whose containers have no cgroup hierarchy, the shim takes memory, CPU and disk usage from the container's processes in `/proc` instead of reporting nothing, so the Panel shows real figures.
 * An in-place resize the kubelet fails to apply now gives the server a new game pod once its process is offline, instead of waiting for an unrelated recreate (`ResizePending` reason `ResizeError`).
 * Game pods start under gVisor: the shim is copied readable (mode 0555) and the game container's readiness probe dials the shim on port 8083 (or the next port no allocation uses) instead of executing `shim ready`, so no process but the non-dumpable shim carries the shim token. The game pod template changes, so every server gets a new game pod once its process is offline after the upgrade.
+
+### What's Changed
+* Run game servers under a sandboxed runtime (gVisor) by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/202
 
 ## [2.5.0] - 2026-12-05
 
@@ -371,7 +376,8 @@ with the Paper and Vanilla Minecraft eggs.
 - Local (`wings` adapter) backups live on the pod's scratch volume and do not survive pod recreation; use the S3 adapter.
 - Wings is pinned to a fork branch carrying four opt-in hooks until they are merged upstream.
 
-[Unreleased]: https://github.com/Claiyc/pelican-k8s/compare/v2.5.0...HEAD
+[Unreleased]: https://github.com/Claiyc/pelican-k8s/compare/v2.6.0-beta1...HEAD
+[2.6.0-beta1]: https://github.com/Claiyc/pelican-k8s/compare/v2.5.0...v2.6.0-beta1
 [2.5.0]: https://github.com/Claiyc/pelican-k8s/compare/v2.4.2...v2.5.0
 [2.4.2]: https://github.com/Claiyc/pelican-k8s/compare/v2.4.1...v2.4.2
 [2.4.1]: https://github.com/Claiyc/pelican-k8s/compare/v2.4.0...v2.4.1
