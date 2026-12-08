@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-08
+
+### What's Changed
+* Run game servers under a sandboxed runtime (gVisor) by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/202
+
 ## [2.6.0-beta1] - 2026-12-07
 
 ### Upgrade notes
@@ -376,7 +381,8 @@ with the Paper and Vanilla Minecraft eggs.
 - Local (`wings` adapter) backups live on the pod's scratch volume and do not survive pod recreation; use the S3 adapter.
 - Wings is pinned to a fork branch carrying four opt-in hooks until they are merged upstream.
 
-[Unreleased]: https://github.com/Claiyc/pelican-k8s/compare/v2.6.0-beta1...HEAD
+[Unreleased]: https://github.com/Claiyc/pelican-k8s/compare/v2.6.0...HEAD
+[2.6.0]: https://github.com/Claiyc/pelican-k8s/compare/v2.5.0...v2.6.0
 [2.6.0-beta1]: https://github.com/Claiyc/pelican-k8s/compare/v2.5.0...v2.6.0-beta1
 [2.5.0]: https://github.com/Claiyc/pelican-k8s/compare/v2.4.2...v2.5.0
 [2.4.2]: https://github.com/Claiyc/pelican-k8s/compare/v2.4.1...v2.4.2
