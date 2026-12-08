@@ -15,7 +15,7 @@ require (
 	github.com/pelican/wings v1.0.0-rc.4
 	github.com/pkg/sftp v1.13.13
 	github.com/robfig/cron/v3 v3.0.1
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	golang.org/x/sys v0.50.0
 	gopkg.in/yaml.v3 v3.0.1
 	k8s.io/api v0.37.3
