@@ -2,6 +2,7 @@ package jwtx
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +68,34 @@ func TestVerifyAndResign(t *testing.T) {
 	tok, _ = jwt.Sign(in, jwt.NewHS256(node))
 	if _, _, err := Verify(tok, node); err == nil {
 		t.Fatal("expired token accepted")
+	}
+}
+
+// Wings v1.0.0 refuses a token whose nbf is ahead of its clock, so the gateway
+// does too, and accepts one that becomes valid within the current second, as
+// Wings compares in whole seconds.
+func TestVerifyNotBefore(t *testing.T) {
+	node := []byte("node-token")
+	now := time.Now()
+	signed := func(nbf *jwt.Time) []byte {
+		tok, err := jwt.Sign(testClaims{Payload: jwt.Payload{NotBefore: nbf, ExpirationTime: jwt.NumericDate(now.Add(time.Hour))}}, jwt.NewHS256(node))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	for name, nbf := range map[string]*jwt.Time{
+		"none":        nil,
+		"past":        jwt.NumericDate(now.Add(-NotBeforeSkew)),
+		"this second": jwt.NumericDate(now),
+	} {
+		if _, _, err := Verify(signed(nbf), node); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	_, _, err := Verify(signed(jwt.NumericDate(now.Add(time.Minute))), node)
+	if !errors.Is(err, ErrNotYetValid) || err.Error() != "jwt: nbf claim is invalid" {
+		t.Fatalf("future nbf: err = %v", err)
 	}
 }
 

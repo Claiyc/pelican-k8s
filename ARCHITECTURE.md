@@ -4,7 +4,7 @@
 |---|---|
 | **Kubernetes** | ≥ 1.33, single- or multi-node (1.35+ recommended for in-place pod resize) |
 | **API group** | `pelican-k8s.io/v1alpha1` |
-| **Upstream basis** | Pelican Wings `v1.0.0-rc.4` (`507dbee`), Pelican Panel `v1.0.0-rc.5` (`c81ca4c`) (see [`docs/wings-panel-contract.md`](docs/wings-panel-contract.md)) |
+| **Upstream basis** | Pelican Wings `v1.0.0` (`dd9f16d`), Pelican Panel `v1.0.0` (`c9f8b89`) (see [`docs/wings-panel-contract.md`](docs/wings-panel-contract.md)) |
 
 ---
 
@@ -227,7 +227,7 @@ not intercept is forwarded to the agent unchanged. Every `/api/servers/:s*` rout
 | `POST /api/servers/:s/backup`, `/backup/:b/restore` | Proxy to the agent and record the backup as pending (§8.7). A restore of another server's local backup gets a link to it (§8.7) |
 | `POST /api/servers/:s/commands`, `/ws/deny`, `GET /logs`, `/install-logs`, `/files/*`, `DELETE /backup/:b`, anything else under `/api/servers/:s/` | Proxy to the agent with the agent token |
 | `GET /api/servers/:s/ws` | Websocket proxy (§5.5) |
-| `GET /download/file`, `/download/backup`, `POST /upload/file` | Verify the JWT with the node token (`403` for a bad signature or an expired token, `404` for a wrong scope, a missing `server_uuid` or a server this node does not have), re-sign it with the agent token of the `server_uuid` claim (§5.4) and proxy to that agent, which runs Wings' scope, expiry, denylist and (uploads) one-time checks. `HEAD` and `Range` requests pass through, so downloads can be resumed |
+| `GET /download/file`, `/download/backup`, `POST /upload/file` | Verify the JWT with the node token (`403` for a bad signature, an expired token or one whose `nbf` is still ahead, `404` for a wrong scope, a missing `server_uuid` or a server this node does not have), re-sign it with the agent token of the `server_uuid` claim (§5.4) and proxy to that agent, which runs Wings' scope, expiry, denylist and (uploads) one-time checks. `HEAD` and `Range` requests pass through, so downloads can be resumed |
 | `GET /healthz` | Liveness and readiness of the gateway |
 
 **Response headers:** every response carries `User-Agent: Pelican Wings/v<advertisedVersion> (id:<token_id>)`.
@@ -259,7 +259,7 @@ environment variables. The node token never leaves the gateway.
 |---|---|
 | Gateway/operator → agent HTTP API | `Authorization: Bearer <agent token>`, as the Panel talks to Wings. Wings' `RequireAuthorization` middleware checks it |
 | Agent → gateway (remote API) | `Authorization: Bearer <token_id>.<token>` from the agent's own Wings `remote` client. The gateway maps the token to the server (§5.7); unknown tokens get `403` |
-| Browser JWTs (websocket `auth`, signed URLs) | Signed by the Panel with the node token. The gateway **verifies** the HS256 signature and expiry with the node token, then **re-signs the same claims** (`iat`, `exp`, `jti`, `unique_id`, `server_uuid`, `user_uuid`, `permissions`, scope) with the agent token of the target server. Wings in the agent then validates the token as if it came from the Panel: scope, `exp`, one-time `unique_id` (uploads), `(server, user)` denylist and boot cutoff |
+| Browser JWTs (websocket `auth`, signed URLs) | Signed by the Panel with the node token. The gateway **verifies** the HS256 signature, expiry and `nbf` with the node token, then **re-signs the same claims** (`iat`, `exp`, `jti`, `unique_id`, `server_uuid`, `user_uuid`, `permissions`, scope) with the agent token of the target server. Wings in the agent then validates the token as if it came from the Panel: scope, `exp`, `nbf`, one-time `unique_id` (uploads), `(server, user)` denylist and boot cutoff. Tokens the gateway issues itself (§8.7) carry an `nbf` five minutes before their `iat`, as the Panel's do, because Wings checks `nbf` against the agent node's clock |
 
 Because claims are preserved, revocation follows Wings: a `deauthorize-user` rejects tokens issued
 before it, and an agent restart rejects tokens issued before the restart (the Panel UI fetches a fresh
@@ -274,7 +274,7 @@ The gateway relays frames and reads the `{event, args}` format for `auth` and `s
    (connections per server, inbound limiters, per-message token revalidation, permissions) is Wings
    code in the agent.
 2. **Dial** the agent's `/api/servers/<uuid>/ws`.
-3. **`auth` frames:** verify the JWT with the node token; a bad signature, an expired token or a
+3. **`auth` frames:** verify the JWT with the node token; a bad signature, an expired or not yet valid token or a
    `server_uuid` other than the path gets `jwt error` and is not forwarded. Valid tokens are re-signed
    with the agent token (§5.4) and forwarded.
 4. **`set state` frames** are handled by the gateway, never forwarded: it checks the session's last

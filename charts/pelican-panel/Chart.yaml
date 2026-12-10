@@ -8,10 +8,10 @@ description: |
 type: application
 
 # Chart version. Bump on every chart change.
-version: 0.1.7
+version: 0.1.8
 
 # Upstream Pelican Panel release deployed by default.
-appVersion: "v1.0.0-rc.5"
+appVersion: "v1.0.0"
 
 keywords:
   - pelican

@@ -25,8 +25,19 @@ type Claims struct {
 // ErrExpired is returned for expired tokens.
 var ErrExpired = errors.New("jwt: token expired")
 
-// Verify checks the signature with key and the expiry, and returns the claims
-// together with the raw payload for re-signing.
+// ErrNotYetValid is returned for tokens whose nbf is still ahead. It is the
+// library's error, which Wings (since v1.0.0) sends for such tokens too.
+var ErrNotYetValid = jwt.ErrNbfValidation
+
+// NotBeforeSkew is how far before now the gateway dates the nbf of a token it
+// issues. Wings checks nbf against its own clock, in whole seconds, and an
+// agent's node clock can be behind the gateway's; the Panel dates its tokens
+// five minutes back for the same reason (NodeJWTService).
+const NotBeforeSkew = 5 * time.Minute
+
+// Verify checks the signature with key, the expiry and the not-before time
+// (as Wings does), and returns the claims together with the raw payload for
+// re-signing.
 func Verify(token []byte, key []byte) (*Claims, json.RawMessage, error) {
 	var raw json.RawMessage
 	_, err := jwt.Verify(token, jwt.NewHS256(key), &raw)
@@ -39,8 +50,12 @@ func Verify(token []byte, key []byte) (*Claims, json.RawMessage, error) {
 	if err := json.Unmarshal(raw, &c); err != nil {
 		return nil, nil, fmt.Errorf("jwt: payload: %w", err)
 	}
-	if c.ExpirationTime != nil && time.Now().After(c.ExpirationTime.Time) {
+	now := time.Now()
+	if c.ExpirationTime != nil && now.After(c.ExpirationTime.Time) {
 		return nil, nil, ErrExpired
+	}
+	if c.NotBefore != nil && jwt.NumericDate(now).Before(c.NotBefore.Time) {
+		return nil, nil, ErrNotYetValid
 	}
 	return &c, raw, nil
 }
