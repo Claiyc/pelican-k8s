@@ -20,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -46,6 +47,9 @@ const (
 	otherUUID = "9a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
 )
 
+// defaultUUID names uuid where a parameter shadows it.
+const defaultUUID = uuid
+
 // agentCall is one request the fake agent received.
 type agentCall struct {
 	method, uri, auth, body string
@@ -66,6 +70,9 @@ type fixture struct {
 	stateStatus int
 	// backupStatus, when set, is the agent's answer to backup calls.
 	backupStatus int
+	// stateHang, when set, makes the fake agent hold state requests until the
+	// caller gives up.
+	stateHang bool
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -108,14 +115,18 @@ func newFixture(t *testing.T) *fixture {
 		b, _ := io.ReadAll(r.Body)
 		f.mu.Lock()
 		f.agentCall = append(f.agentCall, agentCall{r.Method, r.URL.RequestURI(), r.Header.Get("Authorization"), string(b)})
-		status, backupStatus := f.stateStatus, f.backupStatus
+		status, backupStatus, hang := f.stateStatus, f.backupStatus, f.stateHang
 		f.mu.Unlock()
 		if backupStatus != 0 && strings.Contains(r.URL.Path, "/backup") {
 			w.WriteHeader(backupStatus)
 			return
 		}
 		w.Header().Set("User-Agent", "Pelican Wings/agent (id:secret)")
-		if r.URL.Path == "/api/servers/"+uuid {
+		if strings.HasPrefix(r.URL.Path, "/api/servers/") && strings.Count(r.URL.Path, "/") == 3 {
+			if hang {
+				<-r.Context().Done()
+				return
+			}
 			if status != 200 {
 				w.WriteHeader(status)
 				return
@@ -182,9 +193,19 @@ func (f *fixture) create() {
 
 func (f *fixture) addPod() {
 	f.t.Helper()
+	f.addPodFor(uuid)
+}
+
+// addPodFor gives a server a ready agent pod and its agent Secret.
+func (f *fixture) addPodFor(uuid string) {
+	f.t.Helper()
 	ctx := context.Background()
 	started := true
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: names.AgentPod(uuid), Namespace: ns, UID: "agent-pod-1"}}
+	uid := types.UID("agent-pod-1")
+	if uuid != defaultUUID {
+		uid = types.UID("agent-pod-" + uuid)
+	}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: names.AgentPod(uuid), Namespace: ns, UID: uid}}
 	if err := f.c.Create(ctx, pod); err != nil {
 		f.t.Fatal(err)
 	}
@@ -436,6 +457,72 @@ func TestGetServerUsesAgentState(t *testing.T) {
 	_, body = f.node("GET", "/api/servers", "")
 	if !strings.Contains(body, `"from":"agent"`) {
 		t.Fatalf("list = %s", body)
+	}
+}
+
+func TestListServersBoundsAgentPolls(t *testing.T) {
+	oldParallel, oldBudget := listParallel, listBudget
+	listParallel, listBudget = 2, 300*time.Millisecond
+	t.Cleanup(func() { listParallel, listBudget = oldParallel, oldBudget })
+
+	f := newFixture(t)
+	uuids := []string{uuid}
+	for i := range 5 {
+		u := fmt.Sprintf("%08d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", i)
+		f.fp.Add(&fakepanel.Server{UUID: u, Settings: fakepanel.PaperSettings(u, 30566+i, 1024), ProcessConfiguration: fakepanel.PaperProcessConfiguration()})
+		uuids = append(uuids, u)
+	}
+	for _, u := range uuids {
+		if err := f.h.Sync.Create(context.Background(), u, false); err != nil {
+			t.Fatal(err)
+		}
+		f.addPodFor(u)
+		if err := f.st.PatchStatus(context.Background(), u, map[string]any{"process": map[string]any{"state": "running"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Answering agents: every entry comes from its agent.
+	code, body := f.node("GET", "/api/servers", "")
+	var list []map[string]any
+	if err := json.Unmarshal([]byte(body), &list); err != nil || code != 200 || len(list) != len(uuids) {
+		t.Fatalf("list: %d %s (%v)", code, body, err)
+	}
+	for _, e := range list {
+		if e["from"] != "agent" {
+			t.Fatalf("entry not from its agent: %v", e)
+		}
+	}
+
+	// Hanging agents: one at a time they would take 900 ms each, 5.4 s in all,
+	// past the Panel's 5 s. The list answers within its budget instead, from
+	// the GameServers.
+	f.mu.Lock()
+	f.stateHang = true
+	f.mu.Unlock()
+	time.Sleep(5 * time.Millisecond) // past the state cache TTL
+	start := time.Now()
+	code, body = f.node("GET", "/api/servers", "")
+	took := time.Since(start)
+	list = nil
+	if err := json.Unmarshal([]byte(body), &list); err != nil || code != 200 || len(list) != len(uuids) {
+		t.Fatalf("list: %d %s (%v)", code, body, err)
+	}
+	if took > 2*time.Second {
+		t.Fatalf("list took %s", took)
+	}
+	seen := map[string]bool{}
+	for _, e := range list {
+		u, _ := e["configuration"].(map[string]any)["uuid"].(string)
+		if e["state"] != "running" || e["from"] != nil {
+			t.Fatalf("entry %s not from its GameServer: %v", u, e)
+		}
+		seen[u] = true
+	}
+	for _, u := range uuids {
+		if !seen[u] {
+			t.Fatalf("server %s missing from %s", u, body)
+		}
 	}
 }
 

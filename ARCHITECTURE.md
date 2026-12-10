@@ -4,7 +4,7 @@
 |---|---|
 | **Kubernetes** | ≥ 1.33, single- or multi-node (1.35+ recommended for in-place pod resize) |
 | **API group** | `pelican-k8s.io/v1alpha1` |
-| **Upstream basis** | Pelican Wings `v1.0.0-rc.4` (`507dbee`), Pelican Panel `6ba5264` (see [`docs/wings-panel-contract.md`](docs/wings-panel-contract.md)) |
+| **Upstream basis** | Pelican Wings `v1.0.0-rc.4` (`507dbee`), Pelican Panel `v1.0.0-rc.5` (`c81ca4c`) (see [`docs/wings-panel-contract.md`](docs/wings-panel-contract.md)) |
 
 ---
 
@@ -213,7 +213,7 @@ not intercept is forwarded to the agent unchanged. Every `/api/servers/:s*` rout
 | `DELETE /api/system/docker/image/prune` | `{"ImagesDeleted": null, "SpaceReclaimed": 0}` |
 | `GET /api/system/ips` | The first non-empty source: `gateway.externalIPs`, the default class's `exposure.externalIPs`, MetalLB `IPAddressPool` addresses (`gateway.metallb.discoverPools`; at most `maxAddresses`, cached for a minute), the nodes' external and internal addresses |
 | `GET /api/system/utilization` | Totals are the summed node allocatable memory and ephemeral storage; usage is the sum of the servers' `status.usage` |
-| `GET /api/servers` | List from CRs plus the state cache |
+| `GET /api/servers` | List from CRs plus the state cache, polling at most 16 agents at a time for at most 3 s (§5.8) |
 | `POST /api/servers` | Server create flow (§8.1); spec only. For an existing CR: sync plus a new install generation (not a reinstall) |
 | `DELETE /api/backups/:s/:b` | A backup kept after its server was deleted (§8.7): proxied to the agent while the server exists, `404` otherwise; `400` when either identifier is not a canonical UUID |
 | `POST /api/deauthorize-user` | Forward `{user, servers: [uuid]}` to the agent of each listed server, or of every server when `servers` is empty; a server whose agent is not available is skipped (§5.3). Wings in each agent denylists the user, closes every websocket of the server (of all users) and closes that user's SFTP sessions |
@@ -357,8 +357,12 @@ to the Panel succeeds. A failed forward is logged and not retried, and the agent
 ### 5.8 State cache
 
 `GET /api/servers/:s` and the list endpoint are served from a per-replica cache filled by polling the
-agent's `GET /api/servers/:s` (state plus utilization) on demand: 2 s TTL, 900 ms poll timeout. A
-`container/status` post or a server delete invalidates the entry on the replica that handles it; the
+agent's `GET /api/servers/:s` (state plus utilization) on demand: 2 s TTL, 900 ms poll timeout. The
+Panel's server lists read state and utilization from one `GET /api/servers` per node with a 5 s limit
+and mark the whole node unreachable when it is not answered in time, so the list polls at most 16
+agents at a time and stops polling after 3 s. An entry with neither a cached state nor an answer by
+then comes from its GameServer: the last known state while the agent pod exists, `missing` if it does
+not. A `container/status` post or a server delete invalidates the entry on the replica that handles it; the
 other replica's entry expires with its TTL. State changes go to `status.process`
 when the agent posts them. The agent sends each change from its own goroutine, so `starting` can arrive
 after `running`, and with several gateway replicas two posts can reach different replicas. Each replica
