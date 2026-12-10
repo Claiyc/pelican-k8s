@@ -980,7 +980,7 @@ func TestBackupDownloadRefreshesOwnTokens(t *testing.T) {
 		}
 		return c
 	}
-	issuedAt := func(h http.Handler, token string) time.Time {
+	agentClaims := func(h http.Handler, token string) *jwtx.Claims {
 		t.Helper()
 		srv := httptest.NewServer(h)
 		defer srv.Close()
@@ -993,11 +993,15 @@ func TestBackupDownloadRefreshesOwnTokens(t *testing.T) {
 		if err != nil || got.IssuedAt == nil {
 			t.Fatalf("agent token: %v %+v", err, got)
 		}
-		return got.IssuedAt.Time
+		return got
 	}
+	issuedAt := func(h http.Handler, token string) time.Time { return agentClaims(h, token).IssuedAt.Time }
 	own := signToken(t, nodeToken, claims(gatewayIssuer))
-	if at := issuedAt(f.h.BackupDownload(), own); time.Since(at) > time.Minute {
-		t.Fatalf("a gateway token must be re-issued now, iat = %s", at)
+	if got := agentClaims(f.h.BackupDownload(), own); time.Since(got.IssuedAt.Time) > time.Minute {
+		t.Fatalf("a gateway token must be re-issued now, iat = %s", got.IssuedAt.Time)
+	} else if got.NotBefore == nil || got.IssuedAt.Sub(got.NotBefore.Time) != jwtx.NotBeforeSkew {
+		// Wings checks nbf against the agent's clock, which can be behind.
+		t.Fatalf("nbf must be %s before iat: %+v", jwtx.NotBeforeSkew, got.Payload)
 	}
 	if at := issuedAt(f.h.BackupDownload(), signToken(t, nodeToken, claims("https://panel.example"))); at.Unix() != old.Unix() {
 		t.Fatalf("a Panel token must keep its iat, got %s", at)
@@ -1005,11 +1009,8 @@ func TestBackupDownloadRefreshesOwnTokens(t *testing.T) {
 	if at := issuedAt(f.h.Routes(), own); at.Unix() != old.Unix() {
 		t.Fatalf("the public route must not refresh tokens, got %s", at)
 	}
-	if !strings.Contains(f.h.sourceBackupToken(otherUUID, "b"), ".") {
-		t.Fatal("no token")
-	}
 	minted, _, err := jwtx.Verify([]byte(f.h.sourceBackupToken(otherUUID, "b")), []byte(nodeToken))
-	if err != nil || minted.Issuer != gatewayIssuer {
+	if err != nil || minted.Issuer != gatewayIssuer || minted.NotBefore == nil || minted.IssuedAt.Sub(minted.NotBefore.Time) != jwtx.NotBeforeSkew {
 		t.Fatalf("minted token: %v %+v", err, minted)
 	}
 }

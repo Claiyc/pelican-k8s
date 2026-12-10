@@ -304,8 +304,8 @@ github.com/parkervcp/fsquota v0.0.0-20260601132657-d13427a22f09 h1:115EvPzndlxbj
 github.com/parkervcp/fsquota v0.0.0-20260601132657-d13427a22f09/go.mod h1:6h6R2C6O5GUabNBvyjDF3qm4i1mPwM3QuqimqVeWqD0=
 github.com/patrickmn/go-cache v2.1.0+incompatible h1:HRMgzkcYKYpi3C8ajMPV8OFXaaRUnok+kx1WdO15EQc=
 github.com/patrickmn/go-cache v2.1.0+incompatible/go.mod h1:3Qf8kWWT7OJRJbdiICTKqZju1ZixQ/KpMGzzAfe6+WQ=
-github.com/pelican/wings v1.0.0-rc.4 h1:uXd340D7BkEKrKtRfHNk7107fp0VJMNpYpcr4z7tMfY=
-github.com/pelican/wings v1.0.0-rc.4/go.mod h1:7FmNpJ7C9sTIv70kDmU6DkM8hmZLUjq8zATG8oV3GaM=
+github.com/pelican/wings v1.0.0 h1:GNMyu5XjS5twPX6wzfn1Cr4t1FkC6dbYdNV6BVyXfcU=
+github.com/pelican/wings v1.0.0/go.mod h1:7FmNpJ7C9sTIv70kDmU6DkM8hmZLUjq8zATG8oV3GaM=
 github.com/pelletier/go-toml/v2 v2.4.3 h1:GTRvJQutkOSftxIFD5xw9aepkYNuPWmVJpffdDPYVpY=
 github.com/pelletier/go-toml/v2 v2.4.3/go.mod h1:2gIqNv+qfxSVS7cM2xJQKtLSTLUE9V8t9Stt+h56mCY=
 github.com/pierrec/lz4/v4 v4.1.34 h1:5cPY8+z/ffHDpF6Pvv5FffjtZOJJQEiG75267Ol3QtU=

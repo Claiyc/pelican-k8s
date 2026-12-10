@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+* pelican-k8s is built on Pelican Wings `v1.0.0`, and the `pelican-panel` chart deploys Pelican Panel `v1.0.0` (chart `0.1.8`); docs/wings-panel-contract.md is re-verified against both. Wings `v1.0.0` refuses renames that would move a denylisted file in or out of a protected path, and SFTP directory deletes keep denylisted files, as the HTTP API already did.
+
+### Fixed
+* Wings `v1.0.0` refuses a token whose `nbf` is ahead of its clock. The gateway dated the `nbf` of the backup-download tokens it issues itself (restores from another server's local backup) at the second it signed them, so an agent on a node whose clock was behind the gateway's could refuse them; they now carry an `nbf` five minutes back, as the Panel's tokens do. The gateway also checks `nbf` itself, so a not yet valid token is refused before an incoming transfer creates a server for it.
+
+### Changed
 * The `pelican-panel` chart deploys Pelican Panel `v1.0.0-rc.5` (chart `0.1.7`); docs/wings-panel-contract.md is re-verified against it.
 
 ### Fixed

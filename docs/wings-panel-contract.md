@@ -8,12 +8,11 @@ Wings node.
 
 | Repo | Commit | Notes |
 |---|---|---|
-| `github.com/pelican/wings` | `507dbee` (2026-12-01, `v1.0.0-rc.4`) | Go module `github.com/pelican/wings`, MIT; Docker client `github.com/moby/moby` |
-| `github.com/pelican/panel` | `c81ca4c` (2026-12-06, `v1.0.0-rc.5`) | Laravel 13 / Filament 5, AGPL-3.0 |
+| `github.com/pelican/wings` | `dd9f16d` (2026-12-09, `v1.0.0`) | Go module `github.com/pelican/wings`, MIT; Docker client `github.com/moby/moby` |
+| `github.com/pelican/panel` | `c9f8b89` (2026-12-09, `v1.0.0`) | Laravel 13 / Filament 5, AGPL-3.0 |
 
-Paths below are relative to the respective repo root. Pelican is still at release candidates
-(Panel `v1.0.0-rc.5`, Wings `v1.0.0-rc.4`), so
-**re-verify this document when bumping versions**.
+Paths below are relative to the respective repo root. Both are at their first stable release
+(Panel `v1.0.0`, Wings `v1.0.0`); **re-verify this document when bumping versions**.
 
 ---
 
@@ -41,8 +40,9 @@ Paths below are relative to the respective repo root. Pelican is still at releas
 ### 1.2 Wings → Panel (remote API)
 
 - Base `<remote>/api/remote`. Header `Authorization: Bearer <token_id>.<token>`, UA
-  `Pelican Wings/v<ver> (id:<token_id>)`, plus `remote_query.custom_headers`
-  (`remote/http.go:130-158`). 5xx responses are retried with backoff for at most 30 s.
+  `Pelican Wings/v<ver> (id:<token_id>)`, plus `remote_query.custom_headers`, which cannot replace
+  `Authorization`, `User-Agent`, `Accept` or `Content-Type` in any letter case
+  (`remote/http.go:137-165`). 5xx responses are retried with backoff for at most 30 s.
 - Panel `DaemonAuthenticate` (`app/Http/Middleware/Api/Daemon/DaemonAuthenticate.php:28-50`) splits the
   token on `.` (exactly two parts), looks up `Node where daemon_token_id`, runs `hash_equals` on the
   token, and binds the node to the request.
@@ -55,8 +55,9 @@ Paths below are relative to the respective repo root. Pelican is still at releas
   (`forSymmetricSigner(new Sha256(), InMemory::plainText($node->daemon_token))`). Wings:
   `config/config.go:464-466`.
   → **Anyone holding the node token can mint tokens for every server on the node.**
-- Wings validates **only `exp`** (`router/tokens/parser.go:26-36`); `iss`, `aud` and `nbf` are not checked.
-  A malformed, badly signed or expired token is answered `401` (`ErrInvalidToken`, `router/middleware/middleware.go:92-96`).
+- Wings validates **`exp` and `nbf`** against its own clock in whole seconds (`router/tokens/parser.go:26-37`);
+  `iss` and `aud` are not checked, and a token without `nbf` passes. A malformed, badly signed, expired or
+  not yet valid token is answered `401` (`ErrInvalidToken`, `router/middleware/middleware.go:92-96`).
 - Standard claims set by the Panel (`NodeJWTService.php:79-107`): `iss`, `aud`, `jti = sha256(user.id . server.uuid)`,
   `iat`, `nbf = now-5min`, `exp`, optional `sub`, `user_uuid`, `scope`, `unique_id = Str::random()`.
 - Scopes (`app/Enums/NodeJwtScope.php`, `router/tokens/token.go:11-17`): `websocket`, `file-upload`,
@@ -64,7 +65,7 @@ Paths below are relative to the respective repo root. Pelican is still at releas
 
 | Token | Issued by | Extra claims | TTL | Server UUID from |
 |---|---|---|---|---|
-| Websocket | `WebsocketController.php:56-64` (plus Filament `ServerConsole.php`) | `server_uuid`, `permissions[]`, `user_uuid` | 10 min | path; the `auth` token and every later check must carry the path's `server_uuid` (`router/websocket/websocket.go:261,379`) |
+| Websocket | `WebsocketController.php:56-64` (plus Filament `ServerConsole.php`) | `server_uuid`, `permissions[]`, `user_uuid` | 10 min | path; the `auth` token and every later check must carry the path's `server_uuid` (`router/websocket/websocket.go:262,380`) |
 | File download | `FileController.php:95-103` | `file_path`, `server_uuid`, `user_uuid` | 15 min | `server_uuid` |
 | File upload | `FileUploadController.php:47-52` | `server_uuid`, `user_uuid` | 15 min | `server_uuid` |
 | Backup download | `WingsBackupSchema.php:63-66,77-100` | `backup_uuid`, `server_uuid`, `user_uuid` | 15 min | `server_uuid` |
@@ -90,7 +91,8 @@ deleted (`sourceServerUuid()`, `:136-139`).
   The Panel sends `md5(...)` (`DaemonServerRepository.php:212`) while it signs `jti = sha256(...)`,
   so this path never matches.
 - **One-time use** for upload tokens only: `TokenStore` (go-cache, 60 min TTL, keyed by `unique_id`;
-  `router/tokens/token_store.go:15-41`). File and backup download tokens can be reused until they
+  `router/tokens/token_store.go:15-41`). An upload token without a `unique_id` is refused
+  (`router/tokens/upload.go:25-30`). File and backup download tokens can be reused until they
   expire, so a browser can re-request or resume a download (`router/router_download.go`).
 - `DaemonServerRepository::deauthorize` (`:221-227`) posts `{user, servers: [uuid]}` for one server,
   or `servers: []` for a whole node (`RevokeSftpAccessJob`), which takes the every-server branch.
@@ -133,7 +135,7 @@ Legend for **Scope**: **N** = node-scoped; **S** = server UUID in path; **T** = 
 | GET | `/api/servers` | 136 | N | `DaemonServerRepository::getAllDetails` (`DaemonServerRepository.php:88-109`; 5 s) reads `configuration.uuid`, `state` and `utilization` of each entry: the server lists (1 s connect, §3) and, through `getStates`, the node's mass-action table. A connection error, a non-2xx or a body that is not a JSON list answers nothing |
 | POST | `/api/servers` | 137 | N (UUID in body) | `DaemonServerRepository::create {uuid, start_on_completion}`. `409` when the node already has the UUID (`router/router_system.go:171-177,194-200`). On a connection error or any 4xx/5xx the Panel force-deletes the server it just stored (`ServerCreationService.php:132-142`) |
 | DELETE | `/api/backups/:server/:backup` | 140 | N (UUIDs in path; the server need not exist) | `DaemonBackupRepository::deleteKept` (§2.4). Deletes `<backup_dir>/<server>/<backup>.tar.gz`: `204`, `404` when the node does not have it, `400` for a non-canonical UUID (`router/router_server_backup.go:279-308`) |
-| DELETE | `/api/transfers/:server` | 141 | S | `DaemonServerRepository::cancelTransfer` on the destination node; the response is ignored. Wings mounts it without `ServerExists`, so `ExtractServer` panics and it answers 500 |
+| DELETE | `/api/transfers/:server` | 141 | S | `DaemonServerRepository::cancelTransfer` on the destination node; the response is ignored. `ServerExists`: `404` for a server the node does not have, `409` when it is not being transferred in (`router/router_transfer.go:544-565`) |
 | POST | `/api/deauthorize-user` | 142 | N | `RevokeSftpAccessJob` |
 
 ### 2.3 Server routes (`/api/servers/:server`, node token + `ServerExists`, 146-194)
@@ -141,7 +143,7 @@ Legend for **Scope**: **N** = node-scoped; **S** = server UUID in path; **T** = 
 | Group | Routes |
 |---|---|
 | Core | `GET ""` (Panel: `retrieveStatus`/`retrieveResources`, 1 s, see §3; `getDetails`, used by the client resource API and schedules, takes any failure as `state: "missing"`; batch transfers use `getState`, 5 s, which takes only a `404` as `missing` and any other failure as unknown), `DELETE ""` (`?keep_backups=1`, §2.4), `GET /logs`, `GET /install-logs`, `POST /power {action}`, `POST /commands`, `POST /install`, `POST /reinstall` (409 if a power action is running), `POST /sync`, `POST /ws/deny`, `POST /transfer` (409 while the server transfers, installs or restores), `DELETE /transfer`, `DELETE /deleteAllBackups` |
-| Files | `GET /files/contents`, `GET /files/list-directory`, `PUT /files/rename`, `POST /files/{copy,write,create-directory,delete,compress,decompress,chmod}`, `GET /files/search`, `GET/POST /files/pull`, `DELETE /files/pull/:download`. `POST /files/pull` refuses internal addresses unless listed in `api.remote_download.allowlist` and accepts responses without `Content-Length` (`router/downloader/downloader.go`) |
+| Files | `GET /files/contents`, `GET /files/list-directory`, `PUT /files/rename`, `POST /files/{copy,write,create-directory,delete,compress,decompress,chmod}`, `GET /files/search`, `GET/POST /files/pull`, `DELETE /files/pull/:download`. `POST /files/pull` refuses internal addresses unless listed in `api.remote_download.allowlist` and accepts responses without `Content-Length` (`router/downloader/downloader.go`). `PUT /files/rename` refuses a move when the source, the target or anything inside a moved directory is on the egg's file denylist, at its current path or the path it would move to (`Filesystem.CheckedRename`, `server/filesystem/path.go:143-182`); renames are serialized per server and the moved tree is checked again afterwards. `GET /files/search` answers `{"message": "Directory not found"}` only when the starting directory cannot be listed; unreadable subdirectories are skipped |
 | Backups | `POST /backup {adapter, uuid, ignore, pelican_config}` (400 when `ignore` is not a valid ignore list, or `pelican_config` is neither `null` nor a JSON object of at most 64 KiB), `POST /backup/:backup/restore {adapter, truncate_directory, download_url, source_server}`, `DELETE /backup/:backup` (§2.4) |
 
 Panel timeouts worth noting: compress and decompress 15 min, search 2 min (`DaemonFileRepository`).
@@ -390,6 +392,10 @@ the Panel pre-expands every other placeholder (`{{server.build.default.port}}`, 
 - A write truncates the file only when the client sets `SSH_FXF_TRUNC`, so a resumed upload keeps what is
   already there (`sftp/handler.go:211-216`). `Setstat` applies only the attributes the client sent: the mode,
   and the access and modification times, which also chown the path first (`sftp/handler.go:292-330`).
+- `Rename` uses the same denylist-checked rename as the HTTP API (`permission denied` for a denylisted
+  path). `Rmdir` and `Remove` (which a client can send for a directory too) delete recursively but leave
+  denylisted files in place, as `POST /files/delete` does, and answer `permission denied` when anything
+  was left behind (`sftp/handler.go:332-428`).
 - Sessions are tracked per user (`srv.Sftp().Context(user)`) and cancelled on install, transfer, restore,
   suspend and deauthorize.
 

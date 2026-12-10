@@ -637,14 +637,16 @@ const (
 // (sourceBackupToken); the Panel's carry its own URL.
 const gatewayIssuer = "pelican-k8s-gateway"
 
-// issuedNow returns the claims with iat and nbf set to now.
+// issuedNow returns the claims with iat set to now and nbf jwtx.NotBeforeSkew
+// before it.
 func issuedNow(raw json.RawMessage) json.RawMessage {
 	var claims map[string]json.RawMessage
 	if json.Unmarshal(raw, &claims) != nil {
 		return raw
 	}
-	now, _ := json.Marshal(time.Now().Unix())
-	claims["iat"], claims["nbf"] = now, now
+	now := time.Now()
+	claims["iat"], _ = json.Marshal(now.Unix())
+	claims["nbf"], _ = json.Marshal(now.Add(-jwtx.NotBeforeSkew).Unix())
 	out, _ := json.Marshal(claims) // values decoded from JSON
 	return out
 }
@@ -728,7 +730,7 @@ func (h *Handler) sourceBackupToken(server, backup string) string {
 	// Neither can fail: the claims are strings and numbers, and HS256 signs
 	// any valid JSON payload.
 	raw, _ := json.Marshal(map[string]any{
-		"iss": gatewayIssuer, "iat": now.Unix(), "nbf": now.Unix(), "exp": now.Add(sourceBackupTTL).Unix(),
+		"iss": gatewayIssuer, "iat": now.Unix(), "nbf": now.Add(-jwtx.NotBeforeSkew).Unix(), "exp": now.Add(sourceBackupTTL).Unix(),
 		"jti": googleuuid.NewString(), "unique_id": googleuuid.NewString(),
 		"server_uuid": server, "backup_uuid": backup, "scope": backupDownloadScope,
 	})
