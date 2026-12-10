@@ -14,6 +14,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	googleuuid "github.com/google/uuid"
@@ -366,10 +367,12 @@ func (h *Handler) fallbackState(ctx context.Context, gs *v1alpha1.GameServer) ma
 	}
 }
 
-func (h *Handler) serverState(ctx context.Context, gs *v1alpha1.GameServer) json.RawMessage {
+// serverState asks the agent for the server's state, polling it within poll,
+// and otherwise answers from the GameServer, reading it within ctx.
+func (h *Handler) serverState(ctx, poll context.Context, gs *v1alpha1.GameServer) json.RawMessage {
 	t, err := h.Agents.Resolve(ctx, gs.Spec.Panel.UUID)
 	if err == nil {
-		if body, err := h.Agents.State(ctx, t, false); err == nil {
+		if body, err := h.Agents.State(poll, t, false); err == nil && json.Valid(body) {
 			return body
 		}
 	}
@@ -377,16 +380,40 @@ func (h *Handler) serverState(ctx context.Context, gs *v1alpha1.GameServer) json
 	return b
 }
 
+// The Panel lists a node's servers in one GET /api/servers with a 5 s limit
+// (DaemonServerRepository::getAllDetails) and marks the whole node unreachable
+// when it is not answered in time. The agents are therefore polled a few at a
+// time, and once listBudget has passed the servers not polled yet are answered
+// from their GameServers.
+var (
+	listParallel = 16
+	listBudget   = 3 * time.Second
+)
+
 func (h *Handler) listServers(w http.ResponseWriter, r *http.Request) {
-	list, err := h.Store.List(r.Context())
+	ctx := r.Context()
+	list, err := h.Store.List(ctx)
 	if err != nil {
 		writeError(w, 500, err.Error())
 		return
 	}
-	out := make([]json.RawMessage, 0, len(list))
+	poll, cancel := context.WithTimeout(ctx, listBudget)
+	defer cancel()
+	out := make([]json.RawMessage, len(list))
+	slots := make(chan struct{}, max(listParallel, 1))
+	var wg sync.WaitGroup
 	for i := range list {
-		out = append(out, h.serverState(r.Context(), &list[i]))
+		wg.Go(func() {
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			case <-poll.Done():
+				// A cached state is still served; a poll would fail at once.
+			}
+			out[i] = h.serverState(ctx, poll, &list[i])
+		})
 	}
+	wg.Wait()
 	writeJSON(w, 200, out)
 }
 
@@ -397,7 +424,7 @@ func (h *Handler) getServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write(h.serverState(r.Context(), gs))
+	_, _ = w.Write(h.serverState(r.Context(), r.Context(), gs))
 }
 
 func (h *Handler) createServer(w http.ResponseWriter, r *http.Request) {

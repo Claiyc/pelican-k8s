@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+* The `pelican-panel` chart deploys Pelican Panel `v1.0.0-rc.5` (chart `0.1.7`); docs/wings-panel-contract.md is re-verified against it.
+
+### Fixed
+* The gateway's `GET /api/servers` polls the agents at most 16 at a time and answers within 3 s, taking the state of servers whose agent has not answered from their GameServers. Panel `v1.0.0-rc.5` renders its server lists from this call with a 5 s limit and marks the whole node unreachable when it is late, which polling one agent after another could cause with a few slow agents.
+
 ## [2.6.0] - 2026-12-08
 
 ### What's Changed
