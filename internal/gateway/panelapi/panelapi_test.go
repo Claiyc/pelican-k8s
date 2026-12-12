@@ -466,28 +466,10 @@ func TestListServersBoundsAgentPolls(t *testing.T) {
 	t.Cleanup(func() { listParallel, listBudget = oldParallel, oldBudget })
 
 	f := newFixture(t)
-	uuids := []string{uuid}
-	for i := range 5 {
-		u := fmt.Sprintf("%08d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", i)
-		f.fp.Add(&fakepanel.Server{UUID: u, Settings: fakepanel.PaperSettings(u, 30566+i, 1024), ProcessConfiguration: fakepanel.PaperProcessConfiguration()})
-		uuids = append(uuids, u)
-	}
-	for _, u := range uuids {
-		if err := f.h.Sync.Create(context.Background(), u, false); err != nil {
-			t.Fatal(err)
-		}
-		f.addPodFor(u)
-		if err := f.st.PatchStatus(context.Background(), u, map[string]any{"process": map[string]any{"state": "running"}}); err != nil {
-			t.Fatal(err)
-		}
-	}
+	uuids := f.addRunningServers(t, 5)
 
 	// Answering agents: every entry comes from its agent.
-	code, body := f.node("GET", "/api/servers", "")
-	var list []map[string]any
-	if err := json.Unmarshal([]byte(body), &list); err != nil || code != 200 || len(list) != len(uuids) {
-		t.Fatalf("list: %d %s (%v)", code, body, err)
-	}
+	list, _ := f.listServers(t, len(uuids))
 	for _, e := range list {
 		if e["from"] != "agent" {
 			t.Fatalf("entry not from its agent: %v", e)
@@ -502,13 +484,8 @@ func TestListServersBoundsAgentPolls(t *testing.T) {
 	f.mu.Unlock()
 	time.Sleep(5 * time.Millisecond) // past the state cache TTL
 	start := time.Now()
-	code, body = f.node("GET", "/api/servers", "")
-	took := time.Since(start)
-	list = nil
-	if err := json.Unmarshal([]byte(body), &list); err != nil || code != 200 || len(list) != len(uuids) {
-		t.Fatalf("list: %d %s (%v)", code, body, err)
-	}
-	if took > 2*time.Second {
+	list, body := f.listServers(t, len(uuids))
+	if took := time.Since(start); took > 2*time.Second {
 		t.Fatalf("list took %s", took)
 	}
 	seen := map[string]bool{}
@@ -524,6 +501,39 @@ func TestListServersBoundsAgentPolls(t *testing.T) {
 			t.Fatalf("server %s missing from %s", u, body)
 		}
 	}
+}
+
+// addRunningServers adds n Panel servers next to uuid and creates each one
+// with an agent pod and a running process; it returns all their UUIDs.
+func (f *fixture) addRunningServers(t *testing.T, n int) []string {
+	t.Helper()
+	uuids := []string{uuid}
+	for i := range n {
+		u := fmt.Sprintf("%08d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", i)
+		f.fp.Add(&fakepanel.Server{UUID: u, Settings: fakepanel.PaperSettings(u, 30566+i, 1024), ProcessConfiguration: fakepanel.PaperProcessConfiguration()})
+		uuids = append(uuids, u)
+	}
+	for _, u := range uuids {
+		if err := f.h.Sync.Create(context.Background(), u, false); err != nil {
+			t.Fatal(err)
+		}
+		f.addPodFor(u)
+		if err := f.st.PatchStatus(context.Background(), u, map[string]any{"process": map[string]any{"state": "running"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return uuids
+}
+
+// listServers calls GET /api/servers and wants a 200 with want entries.
+func (f *fixture) listServers(t *testing.T, want int) ([]map[string]any, string) {
+	t.Helper()
+	code, body := f.node("GET", "/api/servers", "")
+	var list []map[string]any
+	if err := json.Unmarshal([]byte(body), &list); err != nil || code != 200 || len(list) != want {
+		t.Fatalf("list: %d %s (%v)", code, body, err)
+	}
+	return list, body
 }
 
 func TestCreateServer(t *testing.T) {
