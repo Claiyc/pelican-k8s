@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-12
+
 ### Changed
 * pelican-k8s is built on Pelican Wings `v1.0.0`, and the `pelican-panel` chart deploys Pelican Panel `v1.0.0` (chart `0.1.8`); docs/wings-panel-contract.md is re-verified against both. Wings `v1.0.0` refuses renames that would move a denylisted file in or out of a protected path, and SFTP directory deletes keep denylisted files, as the HTTP API already did.
 
@@ -17,6 +19,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 * The gateway's `GET /api/servers` polls the agents at most 16 at a time and answers within 3 s, taking the state of servers whose agent has not answered from their GameServers. Panel `v1.0.0-rc.5` renders its server lists from this call with a 5 s limit and marks the whole node unreachable when it is late, which polling one agent after another could cause with a few slow agents.
+
+### What's Changed
+* build(deps): bump golang.org/x/crypto from 0.59.0 to 0.60.0 in the golang-x group by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/206
+* Bump the Panel chart to v1.0.0-rc.5, bound GET /api/servers agent polls by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/209
+* build(deps): bump golang.org/x/sys from 0.50.0 to 0.51.0 in the golang-x group by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/208
+* Bump Wings and the Panel chart to v1.0.0 and re-verify the contract by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/212
+* build: Go 1.27.5 and golang.org/x/net v0.64.0 for new advisories by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/213
 
 ## [2.6.0] - 2026-12-08
 
@@ -393,7 +402,8 @@ with the Paper and Vanilla Minecraft eggs.
 - Local (`wings` adapter) backups live on the pod's scratch volume and do not survive pod recreation; use the S3 adapter.
 - Wings is pinned to a fork branch carrying four opt-in hooks until they are merged upstream.
 
-[Unreleased]: https://github.com/Claiyc/pelican-k8s/compare/v2.6.0...HEAD
+[Unreleased]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.0...HEAD
+[2.7.0]: https://github.com/Claiyc/pelican-k8s/compare/v2.6.0...v2.7.0
 [2.6.0]: https://github.com/Claiyc/pelican-k8s/compare/v2.5.0...v2.6.0
 [2.6.0-beta1]: https://github.com/Claiyc/pelican-k8s/compare/v2.5.0...v2.6.0-beta1
 [2.5.0]: https://github.com/Claiyc/pelican-k8s/compare/v2.4.2...v2.5.0
