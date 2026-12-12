@@ -186,9 +186,12 @@ game_pod_gone() {
 }
 
 log "test/e2e against the gateway"
-PELICAN_E2E_GATEWAY=$G PELICAN_E2E_TOKEN=$TOKEN PELICAN_E2E_PANEL_URL=$PANEL_URL PELICAN_E2E_SERVER=$UUID \
-  PELICAN_E2E_SFTP=127.0.0.1:12022 PELICAN_E2E_SFTP_USER=admin PELICAN_E2E_SFTP_PASSWORD="$ADMIN_PW" \
-  go test -count=1 -tags e2e ./test/e2e -v -timeout 20m
+(
+  export PELICAN_E2E_PANEL_URL=$PANEL_URL # NOSONAR: the Panel Service is plain HTTP inside the throwaway cluster
+  PELICAN_E2E_GATEWAY=$G PELICAN_E2E_TOKEN=$TOKEN PELICAN_E2E_SERVER=$UUID \
+    PELICAN_E2E_SFTP=127.0.0.1:12022 PELICAN_E2E_SFTP_USER=admin PELICAN_E2E_SFTP_PASSWORD="$ADMIN_PW" \
+    go test -count=1 -tags e2e ./test/e2e -v -timeout 20m
+)
 # The power test ends with a stop over the websocket.
 game_pod_gone
 
