@@ -1,6 +1,6 @@
 module github.com/Claiyc/pelican-k8s
 
-go 1.27.4
+go 1.27.5
 
 tool sigs.k8s.io/controller-tools/cmd/controller-gen
 
@@ -178,7 +178,7 @@ require (
 	go4.org v0.0.0-20261028031214-ed6929a230fe // indirect
 	golang.org/x/arch v0.33.0 // indirect
 	golang.org/x/mod v0.42.0 // indirect
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/oauth2 v0.36.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/term v0.48.0 // indirect
