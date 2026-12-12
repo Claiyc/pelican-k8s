@@ -26,6 +26,8 @@ KIND=${KIND:-kind}
 GW_FQDN=${GW_FQDN:-pelican-k8s-gateway.pelican-system.svc}
 GW_PORT=${GW_PORT:-8080}
 GW_SFTP_ALIAS=${GW_SFTP_ALIAS:-pelican-k8s-gateway-sftp.pelican-system.svc}
+# The Panel as the gateway and the e2e websocket Origin see it, inside the cluster.
+PANEL_URL=http://pelican-panel.pelican.svc # NOSONAR: the Panel Service is plain HTTP inside the throwaway cluster
 KUBECTL_BIN=${KUBECTL:-kubectl}   # e.g. KUBECTL=oc on machines without kubectl
 export KUBECONFIG=${KUBECONFIG:-$HOME/.kube/kind-$CLUSTER}
 kubectl() { command "$KUBECTL_BIN" "$@"; }
@@ -99,7 +101,7 @@ docker pull -q "$GAME_IMAGE" >/dev/null && "$KIND" load docker-image --name "$CL
 
 log "Pelican Panel (chart, SQLite)"
 kubectl create namespace pelican
-PANEL_SET=(--set panel.url=http://pelican-panel.pelican.svc --set database.connection=sqlite --set persistence.enabled=true)
+PANEL_SET=(--set panel.url="$PANEL_URL" --set database.connection=sqlite --set persistence.enabled=true)
 [[ -n "$PANEL_IMAGE" ]] && PANEL_SET+=(--set "image.repository=${PANEL_IMAGE%%:*}" --set "image.tag=${PANEL_IMAGE##*:}")
 helm install pelican-panel charts/pelican-panel -n pelican "${PANEL_SET[@]}" --wait --timeout 10m >/dev/null
 kubectl -n pelican rollout status deploy/pelican-panel --timeout=5m
@@ -120,7 +122,7 @@ tinker 'foreach (range(30565, 30567) as $p) { App\Models\Allocation::firstOrCrea
 log "pelican-k8s (chart)"
 helm install pelican-k8s charts/pelican-k8s -n pelican-system --create-namespace \
   --set image.registry=pelican-k8s --set image.tag="$TAG" --set image.pullPolicy=Never \
-  --set gateway.panelURL=http://pelican-panel.pelican.svc --set gateway.nodeTokenID="$TOKEN_ID" --set gateway.nodeToken="$TOKEN" \
+  --set gateway.panelURL="$PANEL_URL" --set gateway.nodeTokenID="$TOKEN_ID" --set gateway.nodeToken="$TOKEN" \
   --set gateway.sftp.service.type=ClusterIP \
   --set defaultClass.spec.exposure.mode=NodePort --set "defaultClass.spec.exposure.externalIPs[0]=$NODE_IP" \
   --set defaultClass.spec.storage.storageClassName=standard --set defaultClass.spec.storage.scratch.type=EmptyDir \
@@ -184,7 +186,7 @@ game_pod_gone() {
 }
 
 log "test/e2e against the gateway"
-PELICAN_E2E_GATEWAY=$G PELICAN_E2E_TOKEN=$TOKEN PELICAN_E2E_PANEL_URL=http://pelican-panel.pelican.svc PELICAN_E2E_SERVER=$UUID \
+PELICAN_E2E_GATEWAY=$G PELICAN_E2E_TOKEN=$TOKEN PELICAN_E2E_PANEL_URL=$PANEL_URL PELICAN_E2E_SERVER=$UUID \
   PELICAN_E2E_SFTP=127.0.0.1:12022 PELICAN_E2E_SFTP_USER=admin PELICAN_E2E_SFTP_PASSWORD="$ADMIN_PW" \
   go test -count=1 -tags e2e ./test/e2e -v -timeout 20m
 # The power test ends with a stop over the websocket.
