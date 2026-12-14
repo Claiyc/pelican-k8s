@@ -15,6 +15,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/Claiyc/pelican-k8s/api/v1alpha1"
@@ -33,26 +34,33 @@ func (e *env) debugRun(t *testing.T, pod *corev1.Pod, script string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	pods := e.cs.CoreV1().Pods(serversNS)
-	p, err := pods.Get(ctx, pod.Name, metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	name := fmt.Sprintf("check-%d", len(p.Spec.EphemeralContainers))
-	uid := *p.Spec.SecurityContext.RunAsUser
-	yes, no := true, false
-	p.Spec.EphemeralContainers = append(p.Spec.EphemeralContainers, corev1.EphemeralContainer{
-		TargetContainerName: "game",
-		EphemeralContainerCommon: corev1.EphemeralContainerCommon{
-			Name: name, Image: installImage, ImagePullPolicy: corev1.PullIfNotPresent,
-			Command: []string{"sh", "-c", script},
-			SecurityContext: &corev1.SecurityContext{
-				RunAsUser: &uid, RunAsNonRoot: &yes, AllowPrivilegeEscalation: &no,
-				Capabilities:   &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
-				SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+	var name string
+	// The kubelet and the operator write to the pod too, so the update can
+	// lose against them and is then redone on a fresh read.
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		p, err := pods.Get(ctx, pod.Name, metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		name = fmt.Sprintf("check-%d", len(p.Spec.EphemeralContainers))
+		uid := *p.Spec.SecurityContext.RunAsUser
+		yes, no := true, false
+		p.Spec.EphemeralContainers = append(p.Spec.EphemeralContainers, corev1.EphemeralContainer{
+			TargetContainerName: "game",
+			EphemeralContainerCommon: corev1.EphemeralContainerCommon{
+				Name: name, Image: installImage, ImagePullPolicy: corev1.PullIfNotPresent,
+				Command: []string{"sh", "-c", script},
+				SecurityContext: &corev1.SecurityContext{
+					RunAsUser: &uid, RunAsNonRoot: &yes, AllowPrivilegeEscalation: &no,
+					Capabilities:   &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+					SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+				},
 			},
-		},
+		})
+		_, err = pods.UpdateEphemeralContainers(ctx, pod.Name, p, metav1.UpdateOptions{})
+		return err
 	})
-	if _, err := pods.UpdateEphemeralContainers(ctx, pod.Name, p, metav1.UpdateOptions{}); err != nil {
+	if err != nil {
 		t.Fatalf("add debug container to %s: %v", pod.Name, err)
 	}
 	waitFor(t, 3*time.Minute, "debug container "+name+" finished", func() (bool, string) {
