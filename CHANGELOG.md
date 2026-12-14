@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.7.1] - 2026-12-14
+
+### What's Changed
+* Clear the SonarQube issues that dropped Security to B by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/214
+* build(deps): bump the kubernetes group with 4 updates by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/217
+* build(deps): bump the codeql-action group with 3 updates by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/216
+* build(deps): bump golang.org/x/crypto from 0.60.0 to 0.61.0 in the golang-x group across 1 directory by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/218
+
 ## [2.7.0] - 2026-12-12
 
 ### Changed
@@ -402,7 +410,8 @@ with the Paper and Vanilla Minecraft eggs.
 - Local (`wings` adapter) backups live on the pod's scratch volume and do not survive pod recreation; use the S3 adapter.
 - Wings is pinned to a fork branch carrying four opt-in hooks until they are merged upstream.
 
-[Unreleased]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.0...HEAD
+[Unreleased]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.1...HEAD
+[2.7.1]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.0...v2.7.1
 [2.7.0]: https://github.com/Claiyc/pelican-k8s/compare/v2.6.0...v2.7.0
 [2.6.0]: https://github.com/Claiyc/pelican-k8s/compare/v2.5.0...v2.6.0
 [2.6.0-beta1]: https://github.com/Claiyc/pelican-k8s/compare/v2.5.0...v2.6.0-beta1
