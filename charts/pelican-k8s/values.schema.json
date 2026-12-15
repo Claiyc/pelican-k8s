@@ -1272,6 +1272,18 @@
                 "ghcr.io/pelican-eggs/steamcmd:*": ["/bin/bash", "/entrypoint.sh"],
                 "ghcr.io/pelican-eggs/games:*": ["/bin/bash", "/entrypoint.sh"]
               }
+            },
+            "serverDirMounts": {
+              "description": "Map of image reference globs, matched like entrypointOverrides, to extra absolute paths where the game container also mounts the server directory, for images that keep their files outside /home/container (itzg/minecraft-server: /data). A path must not equal, contain or lie under /home/container, /pelican, /etc, /tmp, /proc, /sys or /dev.",
+              "type": "object",
+              "maxProperties": 64,
+              "additionalProperties": {
+                "type": "array",
+                "maxItems": 8,
+                "uniqueItems": true,
+                "items": {"type": "string", "maxLength": 255, "pattern": "^(/[^/]+)+$"}
+              },
+              "default": {}
             }
           }
         },

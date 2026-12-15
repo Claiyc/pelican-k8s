@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+* Class `imageResolution.serverDirMounts` mounts the server directory at extra paths in the game container, for images matching a glob that keep their files outside `/home/container`, such as `itzg/minecraft-server` with `/data`. Their files now land in the server directory instead of an anonymous volume that the file manager, SFTP and backups never saw and that disappeared with the game pod.
+
 ## [2.7.1] - 2026-12-14
 
 ### What's Changed

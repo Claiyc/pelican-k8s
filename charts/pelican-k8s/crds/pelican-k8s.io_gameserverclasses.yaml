@@ -177,6 +177,35 @@ spec:
                     description: RegistryLookup resolves the image config from the
                       registry.
                     type: boolean
+                  serverDirMounts:
+                    additionalProperties:
+                      description: |-
+                        ServerDirMountPaths are absolute paths in the game container where the server
+                        directory is mounted in addition to /home/container. A path must not equal,
+                        contain or lie under a path pelican-k8s mounts itself or a kernel filesystem
+                        (ServerDirMountReserved).
+                      items:
+                        maxLength: 255
+                        pattern: ^(/[^/]+)+$
+                        type: string
+                      maxItems: 8
+                      type: array
+                      x-kubernetes-list-type: set
+                      x-kubernetes-validations:
+                      - message: paths must not contain . or .. segments
+                        rule: self.all(p, !p.matches('(^|/)[.][.]?(/|$)'))
+                      - message: paths must not equal, contain or lie under /home/container,
+                          /pelican, /etc, /tmp, /proc, /sys or /dev
+                        rule: self.all(p, ['/home/container', '/pelican', '/etc',
+                          '/tmp', '/proc', '/sys', '/dev'].all(r, p != r && !p.startsWith(r
+                          + '/') && !r.startsWith(p + '/')))
+                    description: |-
+                      ServerDirMounts maps an image reference glob, matched like
+                      EntrypointOverrides, to extra paths where the game container also mounts
+                      the server directory, for images that keep their files somewhere other
+                      than /home/container (itzg/minecraft-server uses /data).
+                    maxProperties: 64
+                    type: object
                 type: object
               images:
                 description: ImagesSpec names the pelican-k8s images injected into

@@ -77,6 +77,10 @@ type Input struct {
 	NeverPull bool
 	// Argv is the resolved entrypoint; nil lets the probe init container decide.
 	Argv []string
+	// ServerDirMounts are the extra paths where the game container mounts the
+	// server directory (class serverDirMounts matching the image), already
+	// checked with v1alpha1.CheckServerDirMount.
+	ServerDirMounts []string
 	// SystemNamespace is where the gateway and operator run (for NetworkPolicies).
 	SystemNamespace string
 	// EnvSecretExists reports whether the egg variable Secret is present (install Job envFrom).

@@ -16,14 +16,15 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 )
 
-// MatchOverride returns the argv of the most specific override matching the
-// image reference: an exact match wins, then the longest matching pattern.
+// MatchOverride returns the value of the most specific override matching the
+// image reference (the argv of entrypointOverrides, the paths of
+// serverDirMounts): an exact match wins, then the longest matching pattern.
 // Globs use path.Match semantics against the full reference; a trailing "*"
 // matches any tag, and patterns without a tag part match every tag of the
 // repository.
-func MatchOverride(image string, overrides map[string][]string) ([]string, bool) {
-	if argv, ok := overrides[image]; ok {
-		return argv, true
+func MatchOverride[V any](image string, overrides map[string]V) (V, bool) {
+	if v, ok := overrides[image]; ok {
+		return v, true
 	}
 	keys := make([]string, 0, len(overrides))
 	for k := range overrides {
@@ -40,7 +41,8 @@ func MatchOverride(image string, overrides map[string][]string) ([]string, bool)
 			return overrides[pattern], true
 		}
 	}
-	return nil, false
+	var zero V
+	return zero, false
 }
 
 func globMatch(pattern, image string) bool {

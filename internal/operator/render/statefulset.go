@@ -360,6 +360,11 @@ func GamePodTemplate(in *Input) corev1.PodTemplateSpec {
 		{Name: "pelican", MountPath: "/pelican/run", SubPath: "run"},
 		{Name: "tmp", MountPath: "/tmp"},
 	}
+	// The same subPath again where the image keeps its files: the mount takes
+	// the place of the anonymous volume a VOLUME there would get.
+	for _, p := range in.ServerDirMounts {
+		gameMounts = append(gameMounts, corev1.VolumeMount{Name: "data", MountPath: p, SubPath: "volumes/" + uuid})
+	}
 	if generatePasswd {
 		gameMounts = append(gameMounts,
 			corev1.VolumeMount{Name: "pelican", MountPath: "/etc/passwd", SubPath: "etc/passwd", ReadOnly: true},
