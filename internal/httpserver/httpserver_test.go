@@ -98,14 +98,28 @@ func TestSlowBodyIsCut(t *testing.T) {
 }
 
 func TestSlowBodyBeforeAuthentication(t *testing.T) {
+	readErr := make(chan error, 1)
 	addr := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		if _, err := io.ReadAll(r.Body); err != nil {
+		_, err := io.ReadAll(r.Body)
+		readErr <- err
+		if err != nil {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
-	if got := dripBody(t, addr, 10); got != "" {
-		t.Fatalf("a 1s body beat the 300ms deadline: %q", got)
+	// The handler returns at the deadline, so whether net/http's default
+	// answer still beats the write deadline is a race: only the read is
+	// certain to fail.
+	if got := dripBody(t, addr, 10); got == "HTTP/1.1 204 No Content" {
+		t.Fatal("a 1s body beat the 300ms deadline")
+	}
+	select {
+	case err := <-readErr:
+		if err == nil {
+			t.Fatal("the slow body was read to the end")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the handler never finished reading")
 	}
 }
 
