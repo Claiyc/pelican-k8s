@@ -110,7 +110,7 @@ func TestSlowBodyBeforeAuthentication(t *testing.T) {
 	// The handler returns at the deadline, so whether net/http's default
 	// answer still beats the write deadline is a race: only the read is
 	// certain to fail.
-	if got := dripBody(t, addr, 10); got == "HTTP/1.1 204 No Content" {
+	if dripBody(t, addr, 10) == "HTTP/1.1 204 No Content" {
 		t.Fatal("a 1s body beat the 300ms deadline")
 	}
 	select {
