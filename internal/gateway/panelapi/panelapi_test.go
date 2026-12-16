@@ -33,6 +33,7 @@ import (
 	"github.com/Claiyc/pelican-k8s/internal/gateway/panel"
 	"github.com/Claiyc/pelican-k8s/internal/gateway/serversync"
 	"github.com/Claiyc/pelican-k8s/internal/gateway/store"
+	"github.com/Claiyc/pelican-k8s/internal/httpserver/httpservertest"
 	"github.com/Claiyc/pelican-k8s/internal/operator/names"
 	"github.com/Claiyc/pelican-k8s/test/fakepanel"
 )
@@ -1267,5 +1268,42 @@ func TestWebsocket(t *testing.T) {
 	b, _ := io.ReadAll(res.Body)
 	if string(b) != "ws for "+uuid {
 		t.Fatalf("body = %q", b)
+	}
+}
+
+// Requests that authenticate leave the server's unauthenticated deadline
+// behind, so uploads, downloads, transfers and long Panel calls are not cut
+// off; the others keep it.
+func TestAuthenticatedRequestsClearDeadlines(t *testing.T) {
+	f := newFixture(t)
+	f.create()
+	fileTok := signToken(t, nodeToken, fileClaims("file-download", time.Now().Add(time.Hour)))
+	otherTok := signToken(t, "other", fileClaims("file-download", time.Now().Add(time.Hour)))
+	// A server the Panel does not know: refused after the token checked out.
+	transferTok := signToken(t, nodeToken, transferClaims(otherUUID, "transfer", time.Now().Add(time.Minute)))
+	for _, tc := range []struct {
+		name, method, path, auth string
+		cleared                  bool
+	}{
+		{"node token", "GET", "/api/system", "Bearer " + nodeToken, true},
+		{"wrong node token", "GET", "/api/system", "Bearer nope", false},
+		{"no node token", "GET", "/api/system", "", false},
+		{"signed download", "GET", "/download/file?token=" + fileTok, "", true},
+		{"download signed by another key", "GET", "/download/file?token=" + otherTok, "", false},
+		{"transfer token", "POST", "/api/transfers", "Bearer " + transferTok, true},
+		{"transfer without token", "POST", "/api/transfers", "", false},
+		{"unknown path", "POST", "/nope", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader("{}"))
+			if tc.auth != "" {
+				req.Header.Set("Authorization", tc.auth)
+			}
+			rec := httpservertest.NewRecorder()
+			f.h.Routes().ServeHTTP(rec, req)
+			if rec.Cleared() != tc.cleared {
+				t.Fatalf("cleared = %v (status %d)", rec.Cleared(), rec.Code)
+			}
+		})
 	}
 }

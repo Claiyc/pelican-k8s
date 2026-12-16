@@ -30,6 +30,7 @@ import (
 	"github.com/Claiyc/pelican-k8s/internal/agent/installer"
 	"github.com/Claiyc/pelican-k8s/internal/agent/routes"
 	"github.com/Claiyc/pelican-k8s/internal/agent/shimenv"
+	"github.com/Claiyc/pelican-k8s/internal/httpserver"
 	"github.com/Claiyc/pelican-k8s/internal/pki"
 	"github.com/Claiyc/pelican-k8s/internal/shim/protocol"
 	"github.com/Claiyc/pelican-k8s/internal/version"
@@ -166,12 +167,7 @@ func Run(ctx context.Context, o Options) error {
 	}()
 
 	engine := router.Configure(manager, client)
-	srv := &http.Server{
-		Addr:              cfg.Api.Host + ":" + strconv.Itoa(cfg.Api.Port),
-		Handler:           routes.Handler(engine, manager, registry, inst.ReportPending),
-		ReadHeaderTimeout: 30 * time.Second,
-	}
-	certs.secureHTTP(srv)
+	srv := newServer(cfg.Api.Host+":"+strconv.Itoa(cfg.Api.Port), routes.Handler(engine, manager, registry, inst.ReportPending), certs.serverConfig())
 	go func() {
 		<-ctx.Done()
 		sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -258,15 +254,28 @@ func (c *agentCerts) shimConfig() *tls.Config {
 	return c.dir.ServerConfig(false)
 }
 
-// secureHTTP serves the HTTP API over TLS and requires a client certificate.
-// Kubelet probes and the preStop hook cannot present one; everything else
-// comes from the gateway or the operator.
-func (c *agentCerts) secureHTTP(srv *http.Server) {
+// serverConfig is the TLS configuration of the HTTP API, which asks for a
+// client certificate; nil without TLS.
+func (c *agentCerts) serverConfig() *tls.Config {
 	if c == nil {
-		return
+		return nil
 	}
-	srv.TLSConfig = c.dir.ServerConfig(true)
-	srv.Handler = routes.RequireClientCert(srv.Handler)
+	return c.dir.ServerConfig(true)
+}
+
+// newServer returns the agent's HTTP server. With tlsConfig it serves TLS and
+// requires a client certificate: kubelet probes and the preStop hook cannot
+// present one; everything else comes from the gateway or the operator. The
+// unauthenticated deadline applies before that check, so a refused request
+// cannot hold the connection either; Wings' middleware and the agent's own
+// routes clear it once a request authenticates.
+func newServer(addr string, handler http.Handler, tlsConfig *tls.Config) *http.Server {
+	if tlsConfig != nil {
+		handler = routes.RequireClientCert(handler)
+	}
+	srv := httpserver.New(addr, handler)
+	srv.TLSConfig = tlsConfig
+	return srv
 }
 
 // listen opens the HTTP listener, with TLS when the server has a configuration.

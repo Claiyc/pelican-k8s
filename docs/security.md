@@ -87,6 +87,29 @@ pods with the namespace UID range, `anyuid` for the installer).
   cluster network is not trusted. A CNI that encrypts between nodes does not
   protect against an observer on the node itself.
 
+## Connection limits
+
+The gateway's and the agent's listeners keep a client without credentials
+from holding connections open, as Wings does:
+
+- HTTP (the gateway's Panel API and remote API, the agent's API): 30 s to
+  send the request headers, which also bounds the TLS handshake. Until a
+  request authenticates (node token, agent token, a signed download, upload
+  or transfer token, the agent's own token) it has 30 s to send its body and
+  read the response; then the limit is lifted, so uploads, downloads,
+  transfers and long Panel calls take as long as they need. A websocket is
+  exempt once upgraded. Idle keep-alive connections close after 2 minutes.
+  The agent's preStop hook, which kubelet calls without credentials, may take
+  up to 16 minutes, as long as it waits for the server to stop.
+- SFTP (the gateway's relay): the SSH handshake, login included, has to finish
+  within 2 minutes. At most `gateway.sftp.maxPendingConnections` (128)
+  connections are in it at once, and at most
+  `gateway.sftp.maxPendingConnectionsPerIP` (16) from one client IP, or one
+  IPv6 /64; more are closed at once. The SFTP Service keeps client addresses
+  (`externalTrafficPolicy: Local`); behind a proxy that hides them, raise the
+  per-IP limit. When the process runs out of file descriptors the relay backs
+  off instead of retrying at once.
+
 ## Shared clusters
 
 On a cluster that also runs other workloads:

@@ -62,6 +62,8 @@ file against it when the file starts with
 | `gateway.sftp.service.type` / `.port` / `.nodePort` / `.annotations` | `NodePort` / `2022` / `30022` / `{}` | How users reach SFTP |
 | `gateway.sftp.keyOnly` | `false` | Disable SFTP password logins |
 | `gateway.sftp.hostKeySecret` | `pelican-gateway-sftp-hostkey` | Secret holding the generated SSH host key |
+| `gateway.sftp.maxPendingConnections` | `128` | SFTP connections in the SSH handshake (login included) at once; more are closed |
+| `gateway.sftp.maxPendingConnectionsPerIP` | `16` | The same per client IP (IPv6: per /64); raise it behind a proxy that hides client addresses |
 | `gateway.ingress.*` | disabled | Ingress for the Wings API (needs long timeouts, see docs) |
 | `gateway.route.*` | disabled | OpenShift Route alternative (edge TLS, 16m timeout annotation) |
 | `gateway.resources` / `operator.resources` | 10m CPU and 64Mi requested, 512Mi memory limit | Pod resources |

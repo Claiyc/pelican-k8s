@@ -31,6 +31,7 @@ import (
 	"github.com/Claiyc/pelican-k8s/internal/gateway/panel"
 	"github.com/Claiyc/pelican-k8s/internal/gateway/serversync"
 	"github.com/Claiyc/pelican-k8s/internal/gateway/store"
+	"github.com/Claiyc/pelican-k8s/internal/httpserver/httpservertest"
 	"github.com/Claiyc/pelican-k8s/internal/operator/names"
 	"github.com/Claiyc/pelican-k8s/test/fakepanel"
 )
@@ -1043,5 +1044,24 @@ func TestSftpAuth(t *testing.T) {
 	f.h.Sftp = nil
 	if code, b := f.do("POST", "/api/remote/sftp/auth", `{"username":"user","password":"pw"}`, bearer); code != 403 || !strings.Contains(b, "not configured") {
 		t.Fatalf("%d %s", code, b)
+	}
+}
+
+func TestAgentTokenClearsDeadlines(t *testing.T) {
+	f := newFixture(t, options{})
+	f.withServer(false)
+	for _, tc := range []struct {
+		auth    string
+		cleared bool
+	}{{"Bearer " + bearer, true}, {"Bearer " + agentID + ".wrong", false}, {"", false}} {
+		req := httptest.NewRequest("GET", "/api/remote/servers", nil)
+		if tc.auth != "" {
+			req.Header.Set("Authorization", tc.auth)
+		}
+		rec := httpservertest.NewRecorder()
+		f.h.Routes().ServeHTTP(rec, req)
+		if rec.Cleared() != tc.cleared {
+			t.Fatalf("%q: cleared = %v (status %d)", tc.auth, rec.Cleared(), rec.Code)
+		}
 	}
 }

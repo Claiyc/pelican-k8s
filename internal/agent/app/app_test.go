@@ -19,6 +19,7 @@ import (
 	"github.com/pelican/wings/config"
 	"github.com/pelican/wings/server"
 
+	"github.com/Claiyc/pelican-k8s/internal/httpserver/httpservertest"
 	"github.com/Claiyc/pelican-k8s/internal/pki"
 )
 
@@ -407,5 +408,27 @@ func TestAllowGatewayRestores(t *testing.T) {
 	allowGatewayRestores(empty)
 	if len(empty.System.Backups.RestoreHostAllowlist) != 0 {
 		t.Fatalf("allowlist = %v", empty.System.Backups.RestoreHostAllowlist)
+	}
+}
+
+// With TLS, a request refused for want of a client certificate is still
+// under the unauthenticated deadline, so it cannot hold the connection by
+// sending its body slowly.
+func TestNewServerDeadlineBeforeClientCert(t *testing.T) {
+	for _, tlsConfig := range []*tls.Config{nil, {}} {
+		srv := newServer(":0", http.NotFoundHandler(), tlsConfig)
+		if srv.TLSConfig != tlsConfig || srv.ReadHeaderTimeout == 0 || srv.IdleTimeout == 0 {
+			t.Fatalf("server %+v", srv)
+		}
+		rec := httpservertest.NewRecorder()
+		srv.Handler.ServeHTTP(rec, httptest.NewRequest("POST", "/api/servers", strings.NewReader("{}")))
+		want := http.StatusNotFound
+		if tlsConfig != nil {
+			want = http.StatusForbidden
+		}
+		read, write, set := rec.Deadlines()
+		if rec.Code != want || !set || read.IsZero() || write.IsZero() {
+			t.Fatalf("tls=%v: status %d, deadlines %v %v %v", tlsConfig != nil, rec.Code, read, write, set)
+		}
 	}
 }

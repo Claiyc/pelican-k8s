@@ -235,6 +235,18 @@
               "allOf": [{"$ref": "#/definitions/dnsSubdomain"}],
               "default": "pelican-gateway-sftp-hostkey"
             },
+            "maxPendingConnections": {
+              "description": "Most SFTP connections that may be in the SSH handshake, login included, at once; more are closed at once. Each has two minutes to finish it.",
+              "type": "integer",
+              "minimum": 1,
+              "default": 128
+            },
+            "maxPendingConnectionsPerIP": {
+              "description": "Most SFTP connections from one client IP (one /64 for IPv6) that may be in the SSH handshake at once. Raise it when a proxy in front of the gateway hides the client addresses; maxPendingConnections caps it.",
+              "type": "integer",
+              "minimum": 1,
+              "default": 16
+            },
             "service": {
               "description": "The Service exposing SFTP to players. Non-ClusterIP types use externalTrafficPolicy Local.",
               "type": "object",

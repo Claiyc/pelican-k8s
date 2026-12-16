@@ -51,6 +51,11 @@ type Config struct {
 	SFTPHostKeySecret string
 	// SFTPKeyOnly disables password authentication for SFTP.
 	SFTPKeyOnly bool
+	// SFTPMaxPending and SFTPMaxPendingPerIP limit the SFTP connections in
+	// the SSH handshake, in total and per client address (0: the relay's
+	// defaults).
+	SFTPMaxPending      int
+	SFTPMaxPendingPerIP int
 	// StateCacheTTL bounds how often an agent is polled for GET /api/servers/:s.
 	StateCacheTTL time.Duration
 	// AgentWait is how long an open console is held while the server's agent
@@ -104,6 +109,7 @@ func FromEnv() (*Config, error) {
 		}
 		c.AgentWait = d
 	}
+	sftpErr := c.sftpLimitsFromEnv()
 	if v := os.Getenv("PELICAN_GW_METALLB_MAX_ADDRESSES"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil {
@@ -130,7 +136,7 @@ func FromEnv() (*Config, error) {
 			c.NodeTokenID = strings.TrimSpace(string(b))
 		}
 	}
-	return c, c.Validate()
+	return c, errors.Join(sftpErr, c.Validate())
 }
 
 // Validate checks required fields.
@@ -154,6 +160,29 @@ func (c *Config) PlainHTTPPanel() bool {
 // UserAgent is the Wings User-Agent the Panel expects on every response.
 func (c *Config) UserAgent() string {
 	return fmt.Sprintf("Pelican Wings/v%s (id:%s)", c.AdvertisedVersion, c.NodeTokenID)
+}
+
+// sftpLimitsFromEnv reads the SFTP relay's connection limits.
+func (c *Config) sftpLimitsFromEnv() error {
+	var err error
+	if c.SFTPMaxPending, err = envCount("PELICAN_GW_SFTP_MAX_PENDING"); err != nil {
+		return err
+	}
+	c.SFTPMaxPendingPerIP, err = envCount("PELICAN_GW_SFTP_MAX_PENDING_PER_IP")
+	return err
+}
+
+// envCount reads a non-negative count from k; unset is 0.
+func envCount(k string) (int, error) {
+	v := os.Getenv(k)
+	if v == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("%s: %q is not a number of connections", k, v)
+	}
+	return n, nil
 }
 
 func envOr(k, def string) string {
