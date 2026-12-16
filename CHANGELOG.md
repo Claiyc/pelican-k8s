@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+- A client without credentials could hold connections to the gateway's Panel API and remote API, and to the agent, open indefinitely by sending a request body slowly or never reading the response, and so exhaust the process's file descriptors. A request now has 30 s to send its body and read the response until it authenticates, as in Wings (GHSA-35pp-hxhw-x895); authenticated uploads, downloads, transfers, long Panel calls and websockets are not limited. Idle keep-alive connections close after 2 minutes on every listener; the Panel API kept them for 2 hours, and the remote API and the agent indefinitely.
+- A client without credentials could exhaust the gateway's file descriptors through the SFTP port, taking down SFTP, the Panel API, consoles and agent calls on the node: the relay put no deadline on the SSH handshake and no limit on connections in it. The handshake, login included, now has 2 minutes, at most 128 connections may be in it at once and at most 16 from one client IP (`gateway.sftp.maxPendingConnections`, `gateway.sftp.maxPendingConnectionsPerIP`), as in Wings (GHSA-959f-x3mf-g956). A failing accept, as when the process is out of file descriptors, backs off instead of pinning a CPU core.
+
 ### Added
 * Class `imageResolution.serverDirMounts` mounts the server directory at extra paths in the game container, for images matching a glob that keep their files outside `/home/container`, such as `itzg/minecraft-server` with `/data`. Their files now land in the server directory instead of an anonymous volume that the file manager, SFTP and backups never saw and that disappeared with the game pod.
 

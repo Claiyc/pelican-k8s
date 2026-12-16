@@ -78,6 +78,11 @@ gateway:
   sftp:
     keyOnly: false
     hostKeySecret: pelican-gateway-sftp-hostkey
+    # Connections still in the SSH handshake (login included), in total and
+    # per client IP; more are closed at once. Raise the per-IP limit when a
+    # proxy in front hides the client addresses.
+    maxPendingConnections: 128
+    maxPendingConnectionsPerIP: 16
     service:
       type: NodePort         # NodePort | LoadBalancer | ClusterIP
       port: 2022

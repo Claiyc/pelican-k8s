@@ -87,6 +87,10 @@ spec:
               value: {{ .Values.gateway.sftp.hostKeySecret | quote }}
             - name: PELICAN_GW_SFTP_KEY_ONLY
               value: {{ .Values.gateway.sftp.keyOnly | quote }}
+            - name: PELICAN_GW_SFTP_MAX_PENDING
+              value: {{ .Values.gateway.sftp.maxPendingConnections | quote }}
+            - name: PELICAN_GW_SFTP_MAX_PENDING_PER_IP
+              value: {{ .Values.gateway.sftp.maxPendingConnectionsPerIP | quote }}
             - name: TZ
               value: {{ .Values.agent.timezone | quote }}
             {{- if .Values.gateway.extraCA.configMap }}

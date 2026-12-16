@@ -29,6 +29,7 @@ import (
 	"github.com/Claiyc/pelican-k8s/internal/gateway/panel"
 	"github.com/Claiyc/pelican-k8s/internal/gateway/serversync"
 	"github.com/Claiyc/pelican-k8s/internal/gateway/store"
+	"github.com/Claiyc/pelican-k8s/internal/httpserver"
 	"github.com/Claiyc/pelican-k8s/internal/operator/settings"
 	"github.com/Claiyc/pelican-k8s/internal/version"
 )
@@ -127,6 +128,7 @@ func (h *Handler) requireNodeToken(next http.HandlerFunc) http.HandlerFunc {
 			writeError(w, http.StatusForbidden, "You are not authorized to access this endpoint.")
 			return
 		}
+		httpserver.ClearDeadlines(w)
 		next(w, r)
 	}
 }
@@ -185,6 +187,8 @@ func (h *Handler) transfers(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "Forbidden.")
 		return
 	}
+	// The body is the whole server archive.
+	httpserver.ClearDeadlines(w)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), TransferCallTimeout)
 	defer cancel()
 	created, err := h.Sync.AdoptForTransfer(ctx, uuid)
@@ -837,6 +841,8 @@ func (h *Handler) signedProxy(scope string, refreshOwn bool) http.HandlerFunc {
 			writeError(w, http.StatusNotFound, "The requested resource was not found on this server.")
 			return
 		}
+		// Uploads and downloads take as long as the file needs.
+		httpserver.ClearDeadlines(w)
 		t, err := h.Agents.Wait(r.Context(), claims.ServerUUID)
 		if err != nil {
 			h.agentUnavailable(w, err)

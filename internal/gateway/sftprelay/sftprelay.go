@@ -135,6 +135,19 @@ type Relay struct {
 	KeyOnly  bool
 	Log      *slog.Logger
 
+	// HandshakeTimeout bounds the SSH handshake, authentication included
+	// (DefaultHandshakeTimeout when 0). MaxPending and MaxPendingPerIP limit
+	// the connections in the handshake, in total and per client address
+	// (DefaultMaxPending and DefaultMaxPendingPerIP when 0); further
+	// connections are closed at once.
+	HandshakeTimeout time.Duration
+	MaxPending       int
+	MaxPendingPerIP  int
+
+	pending      pendingConns
+	droppedLog   everyMinute
+	acceptErrLog everyMinute
+
 	// dial overrides how agents are reached (tests; the agent port is fixed).
 	dial func(network, addr string) (net.Conn, error)
 	// activityEvery throttles the status.agent.sftpActiveAt writes of a
@@ -178,16 +191,87 @@ func (r *Relay) Run(ctx context.Context) error {
 		ln.Close()
 	}()
 	r.Log.Info("sftp relay listening", "addr", r.Listen, "hostkey", ssh.FingerprintSHA256(r.HostKey.PublicKey()))
+	return r.serve(ctx, ln, conf)
+}
+
+// serve accepts connections until ctx ends.
+func (r *Relay) serve(ctx context.Context, ln net.Listener, conf *ssh.ServerConfig) error {
+	maxPending := orDefault(r.MaxPending, DefaultMaxPending)
+	// One address cannot hold more than the total.
+	perIP := min(orDefault(r.MaxPendingPerIP, DefaultMaxPendingPerIP), maxPending)
+	var delay time.Duration
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil //nolint:nilerr // the listener was closed for shutdown, which is not an error
 			}
+			if errors.Is(err, net.ErrClosed) {
+				return err
+			}
+			delay = acceptBackoff(delay)
+			if !r.waitToAccept(ctx, err, delay) {
+				return nil
+			}
 			continue
 		}
-		go r.handle(ctx, conn, conf)
+		delay = 0
+		if key, ok := r.admit(conn, maxPending, perIP); ok {
+			go r.handle(ctx, conn, conf, key)
+		}
 	}
+}
+
+// waitToAccept waits delay after a failed Accept, and reports false when ctx
+// ended first.
+func (r *Relay) waitToAccept(ctx context.Context, err error, delay time.Duration) bool {
+	if r.acceptErrLog.allow(time.Now()) {
+		r.Log.Error("sftp: accept failed", "error", err, "retry_in", delay)
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(delay):
+		return true
+	}
+}
+
+// admit counts conn as pending, or closes it when the limits are reached.
+func (r *Relay) admit(conn net.Conn, maxPending, perIP int) (string, bool) {
+	key := connectionKey(conn.RemoteAddr())
+	if r.pending.acquire(key, maxPending, perIP) {
+		return key, true
+	}
+	if r.droppedLog.allow(time.Now()) {
+		r.Log.Warn("sftp: too many connections in the SSH handshake, dropping new ones", "ip", key, "max", maxPending, "maxPerIP", perIP)
+	}
+	_ = conn.Close()
+	return key, false
+}
+
+func orDefault[T time.Duration | int](v, def T) T {
+	if v > 0 {
+		return v
+	}
+	return def
+}
+
+// handshake runs the SSH handshake, authentication included, within the
+// relay's handshake timeout, and counts the connection as pending until then.
+func (r *Relay) handshake(nconn net.Conn, conf *ssh.ServerConfig, key string) (*ssh.ServerConn, <-chan ssh.NewChannel, <-chan *ssh.Request, error) {
+	defer r.pending.release(key)
+	if err := nconn.SetDeadline(time.Now().Add(orDefault(r.HandshakeTimeout, DefaultHandshakeTimeout))); err != nil {
+		return nil, nil, nil, err
+	}
+	sconn, chans, reqs, err := ssh.NewServerConn(nconn, conf)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if err := nconn.SetDeadline(time.Time{}); err != nil {
+		_ = sconn.Close()
+		return nil, nil, nil, err
+	}
+	return sconn, chans, reqs, nil
 }
 
 func (r *Relay) authenticate(ctx context.Context, conn ssh.ConnMetadata, typ remote.SftpAuthRequestType, secret string) (*ssh.Permissions, error) {
@@ -211,9 +295,9 @@ func (r *Relay) authenticate(ctx context.Context, conn ssh.ConnMetadata, typ rem
 	return &ssh.Permissions{Extensions: map[string]string{"uuid": resp.Server, "user": resp.User, "session": cred}}, nil
 }
 
-func (r *Relay) handle(ctx context.Context, nconn net.Conn, conf *ssh.ServerConfig) {
+func (r *Relay) handle(ctx context.Context, nconn net.Conn, conf *ssh.ServerConfig, key string) {
 	defer nconn.Close()
-	sconn, chans, reqs, err := ssh.NewServerConn(nconn, conf)
+	sconn, chans, reqs, err := r.handshake(nconn, conf, key)
 	if err != nil {
 		return
 	}

@@ -51,6 +51,11 @@ type Config struct {
 	SFTPHostKeySecret string
 	// SFTPKeyOnly disables password authentication for SFTP.
 	SFTPKeyOnly bool
+	// SFTPMaxPending and SFTPMaxPendingPerIP limit the SFTP connections in
+	// the SSH handshake, in total and per client address (0: the relay's
+	// defaults).
+	SFTPMaxPending      int
+	SFTPMaxPendingPerIP int
 	// StateCacheTTL bounds how often an agent is polled for GET /api/servers/:s.
 	StateCacheTTL time.Duration
 	// AgentWait is how long an open console is held while the server's agent
@@ -103,6 +108,15 @@ func FromEnv() (*Config, error) {
 			return nil, fmt.Errorf("PELICAN_GW_AGENT_WAIT: %w", err)
 		}
 		c.AgentWait = d
+	}
+	for k, dst := range map[string]*int{"PELICAN_GW_SFTP_MAX_PENDING": &c.SFTPMaxPending, "PELICAN_GW_SFTP_MAX_PENDING_PER_IP": &c.SFTPMaxPendingPerIP} {
+		if v := os.Getenv(k); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 {
+				return nil, fmt.Errorf("%s: %q is not a number of connections", k, v)
+			}
+			*dst = n
+		}
 	}
 	if v := os.Getenv("PELICAN_GW_METALLB_MAX_ADDRESSES"); v != "" {
 		n, err := strconv.Atoi(v)

@@ -30,6 +30,7 @@ import (
 	"github.com/Claiyc/pelican-k8s/internal/agent/installer"
 	"github.com/Claiyc/pelican-k8s/internal/agent/routes"
 	"github.com/Claiyc/pelican-k8s/internal/agent/shimenv"
+	"github.com/Claiyc/pelican-k8s/internal/httpserver"
 	"github.com/Claiyc/pelican-k8s/internal/pki"
 	"github.com/Claiyc/pelican-k8s/internal/shim/protocol"
 	"github.com/Claiyc/pelican-k8s/internal/version"
@@ -166,11 +167,8 @@ func Run(ctx context.Context, o Options) error {
 	}()
 
 	engine := router.Configure(manager, client)
-	srv := &http.Server{
-		Addr:              cfg.Api.Host + ":" + strconv.Itoa(cfg.Api.Port),
-		Handler:           routes.Handler(engine, manager, registry, inst.ReportPending),
-		ReadHeaderTimeout: 30 * time.Second,
-	}
+	// Wings' middleware clears the deadlines of its authenticated requests.
+	srv := httpserver.New(cfg.Api.Host+":"+strconv.Itoa(cfg.Api.Port), routes.Handler(engine, manager, registry, inst.ReportPending))
 	certs.secureHTTP(srv)
 	go func() {
 		<-ctx.Done()

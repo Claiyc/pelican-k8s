@@ -20,6 +20,7 @@ import (
 	"github.com/pelican/wings/server"
 
 	"github.com/Claiyc/pelican-k8s/internal/agent/shimenv"
+	"github.com/Claiyc/pelican-k8s/internal/httpserver"
 	"github.com/Claiyc/pelican-k8s/internal/pki"
 	"github.com/Claiyc/pelican-k8s/internal/version"
 )
@@ -30,6 +31,9 @@ const (
 	HealthzPath = "/internal/v1/healthz"
 	PreStopPath = "/internal/v1/prestop"
 )
+
+// prestopMaxWait bounds how long the preStop hook waits for the server to stop.
+const prestopMaxWait = 15 * time.Minute
 
 // PrestopShimWait is how long the agent's preStop hook waits for the shim to
 // report that it is terminating too (a drain that takes both pods).
@@ -130,6 +134,7 @@ func authorized(h http.HandlerFunc) http.HandlerFunc {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "You are not authorized to access this endpoint."})
 			return
 		}
+		httpserver.ClearDeadlines(w)
 		h(w, r)
 	}
 }
@@ -223,8 +228,11 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 // through. Otherwise the process keeps running under the shim until the next
 // agent attaches.
 func prestop(w http.ResponseWriter, r *http.Request, m *server.Manager, reg *shimenv.Registry) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Minute)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), prestopMaxWait)
 	defer cancel()
+	// kubelet sends no credentials and waits for the answer for as long as
+	// the server takes to stop: bound the connection by that instead.
+	httpserver.SetDeadlines(w, time.Now().Add(prestopMaxWait+time.Minute))
 	terminating := func() bool {
 		for _, s := range m.All() {
 			e, ok := reg.Get(s.ID())

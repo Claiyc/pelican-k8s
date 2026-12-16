@@ -27,6 +27,7 @@ import (
 	"github.com/Claiyc/pelican-k8s/internal/gateway/panel"
 	"github.com/Claiyc/pelican-k8s/internal/gateway/serversync"
 	"github.com/Claiyc/pelican-k8s/internal/gateway/store"
+	"github.com/Claiyc/pelican-k8s/internal/httpserver"
 )
 
 // SftpSessions answers the agents' SFTP auth calls from the relay's records.
@@ -106,6 +107,7 @@ func (h *Handler) auth(next http.Handler) http.Handler {
 			writeErr(w, http.StatusForbidden, "AccessDeniedHttpException", "invalid agent credentials")
 			return
 		}
+		httpserver.ClearDeadlines(w)
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, uuid)))
 	})
 }
