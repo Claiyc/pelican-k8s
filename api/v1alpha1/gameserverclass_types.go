@@ -3,6 +3,7 @@ package v1alpha1
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -325,7 +326,8 @@ var ServerDirMountReserved = []string{"/home/container", "/pelican", "/etc", "/t
 // CheckServerDirMount reports why p cannot be a serverDirMounts path, or nil.
 // It applies the CRD's rules again, for classes stored before them.
 func CheckServerDirMount(p string) error {
-	if !strings.HasPrefix(p, "/") || len(p) > 255 {
+	// maxLength in the CRD counts characters, not bytes.
+	if !strings.HasPrefix(p, "/") || utf8.RuneCountInString(p) > 255 {
 		return fmt.Errorf("%q is not an absolute path of at most 255 characters", p)
 	}
 	for _, seg := range strings.Split(p[1:], "/") {

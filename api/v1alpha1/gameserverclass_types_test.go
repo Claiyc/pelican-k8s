@@ -7,13 +7,15 @@ import (
 )
 
 func TestCheckServerDirMount(t *testing.T) {
-	for _, p := range []string{"/data", "/config", "/opt/game/saves", "/pelicanx", "/tmpdata", "/home/other", "/..."} {
+	// 255 characters but 509 bytes: the CRD's maxLength counts characters.
+	unicode255 := "/" + strings.Repeat("é", 254)
+	for _, p := range []string{"/data", "/config", "/opt/game/saves", "/pelicanx", "/tmpdata", "/home/other", "/...", unicode255} {
 		if err := CheckServerDirMount(p); err != nil {
 			t.Errorf("%s: %v", p, err)
 		}
 	}
 	for _, p := range []string{
-		"", "data", "/", "/data/", "//data", "/data/../etc", "/data/.", "/" + strings.Repeat("a", 255),
+		"", "data", "/", "/data/", "//data", "/data/../etc", "/data/.", "/" + strings.Repeat("a", 255), "/" + strings.Repeat("é", 255),
 		"/home", "/home/container", "/home/container/world", "/pelican", "/pelican/bin", "/etc", "/etc/game",
 		"/tmp", "/tmp/x", "/proc", "/sys/fs", "/dev/shm",
 	} {
