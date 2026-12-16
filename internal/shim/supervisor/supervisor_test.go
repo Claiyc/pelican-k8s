@@ -621,6 +621,43 @@ func TestTokenNotInProcessEnvironment(t *testing.T) {
 	}
 }
 
+// The process gets TERM=xterm, as a Docker container with a TTY does, unless
+// the container environment or the start request sets TERM.
+func TestProcessTerm(t *testing.T) {
+	for _, tc := range []struct {
+		name, containerEnv string
+		startEnv           []string
+		want               string
+	}{
+		{name: "default", want: "term:xterm:"},
+		{name: "container", containerEnv: "vt100", want: "term:vt100:"},
+		{name: "start request", containerEnv: "vt100", startEnv: []string{"TERM=dumb"}, want: "term:dumb:"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.containerEnv != "" {
+				t.Setenv("TERM", tc.containerEnv)
+			} else {
+				t.Setenv("TERM", "")
+				os.Unsetenv("TERM")
+			}
+			c, _, _ := startSupervisor(t, []string{"/bin/sh", "-c", `echo "term:${TERM:-none}:"`}, false)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if _, err := c.Start(ctx, tc.startEnv, nil); err != nil {
+				t.Fatal(err)
+			}
+			var collected string
+			for !strings.Contains(collected, "term:") || !strings.Contains(collected, "\n") {
+				ev := waitEvent(t, c, protocol.TypeOutput, 3*time.Second)
+				collected += string(ev.Data)
+			}
+			if !strings.Contains(collected, tc.want) {
+				t.Fatalf("process saw %q, want %q", collected, tc.want)
+			}
+		})
+	}
+}
+
 func TestWithoutKey(t *testing.T) {
 	got := WithoutKey([]string{"A=1", "TOKEN=x", "TOKENX=y", "TOKEN=z", "B"}, "TOKEN")
 	if strings.Join(got, ",") != "A=1,TOKENX=y,B" {
