@@ -859,6 +859,7 @@ spec:
       "ghcr.io/pelican-eggs/yolks:*": ["/bin/bash", "/entrypoint.sh"]
       "ghcr.io/pelican-eggs/steamcmd:*": ["/bin/bash", "/entrypoint.sh"]
       "ghcr.io/pelican-eggs/games:*": ["/bin/bash", "/entrypoint.sh"]
+    serverDirMounts: {}           # glob → extra paths of the server directory, e.g. ["/data"]
   images: {shim: …, agent: …, pullPolicy: …}   # set by the chart
   serviceAccountName: pelican-game
   agentServiceAccountName: pelican-agent
@@ -1004,6 +1005,7 @@ spec:
         - {name: pelican, mountPath: /etc/passwd, subPath: etc/passwd, readOnly: true}   # with generatePasswdEntry
         - {name: pelican, mountPath: /etc/group, subPath: etc/group, readOnly: true}     # with generatePasswdEntry
         - {name: tmp, mountPath: /tmp}
+        - {name: data, mountPath: <path>, subPath: volumes/<uuid>}   # each class serverDirMounts path matching the image
   volumes:
     - {name: data, persistentVolumeClaim: {claimName: gs-<uuid>}}
     - {name: pelican, emptyDir: {}}
@@ -1031,6 +1033,14 @@ spec; `INTERNAL_IP` is the game pod's own address (§9.4).
 3. otherwise `probe-entrypoint`, running in the egg image, which writes `/bin/bash /entrypoint.sh`
    (`/bin/sh` without bash) to `/pelican/etc/argv` and fails the pod when the image has no
    `/entrypoint.sh`.
+
+**Extra server directory paths.** Class `serverDirMounts` (glob on the image reference, matched as
+`entrypointOverrides`) lists paths where the game container mounts `volumes/<uuid>` again, for images
+that keep their files outside `/home/container` (`itzg/minecraft-server` uses `/data`). A mount at an
+image `VOLUME` path takes the place of the anonymous volume the runtime would create, so the files stay
+in the server directory, where the agent, SFTP and backups see them. The CRD refuses paths that equal,
+contain or lie under `/home/container`, `/pelican`, `/etc`, `/tmp`, `/proc`, `/sys` or `/dev`; the
+operator checks them again and skips refused ones with a `ServerDirMountRefused` event.
 
 **Image pinning.** With `pinDigest` the operator resolves the tag to a digest (registry `HEAD`, the
 operator's own registry credentials, results and failures cached for 5 minutes) on every reconcile and

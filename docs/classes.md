@@ -205,12 +205,44 @@ image's original `ENTRYPOINT`+`CMD`:
 | `entrypointOverrides` | yolks, steamcmd and games images → `["/bin/bash", "/entrypoint.sh"]` | Glob on the image reference → argv; exact match wins, then the longest pattern |
 | `registryLookup` | false | Resolve the image config from the registry with the operator's registry credentials (needs operator egress to the registry) |
 | `pullSecrets` | [] | `imagePullSecrets` of agent pods, game pods and install Jobs (Secrets in the servers namespace) |
+| `serverDirMounts` | {} | Glob on the image reference → extra absolute paths where the game container also mounts the server directory; exact match wins, then the longest pattern. See below |
 | `pinDigest` | true | Resolve the tag to a digest (operator's registry credentials) whenever a game pod is created, which is every start from stopped; a restart reuses the pod. `~image` (Wings' never pull) disables it |
 
 Without an override or registry lookup, an init container running the egg
 image itself checks for the yolk convention (`/entrypoint.sh`, run by
 `/bin/bash`, or `/bin/sh` when the image has no bash) and fails the game pod
 with a clear message otherwise.
+
+Some images keep their files somewhere other than `/home/container` and
+declare that path a `VOLUME`. `itzg/minecraft-server` works out of `/data`.
+The runtime gives such a path an anonymous volume of its own: what the game
+writes there disappears when the game pod is replaced, and the file manager,
+SFTP and backups never see it. `serverDirMounts` mounts the server directory
+at those paths as well, so the image's files land in the server directory with
+everything else:
+
+```yaml
+imageResolution:
+  serverDirMounts:
+    "docker.io/itzg/minecraft-server:*": ["/data"]
+```
+
+The glob matches the image reference as the egg gives it: an egg naming
+`itzg/minecraft-server:java21` needs the pattern `itzg/minecraft-server:*`.
+Each path is absolute, without `.` or `..` segments, and must not equal,
+contain or lie under `/home/container`, `/pelican`, `/etc`, `/tmp`, `/proc`,
+`/sys` or `/dev`; the CRD refuses others, and the operator skips them with a
+`ServerDirMountRefused` event. Only the game container gets the mounts: the
+install Job still writes to `/mnt/server`. A change gives each server a new
+game pod once the process is offline.
+
+Removing a path that servers already use, or going back to a pelican-k8s
+version without `serverDirMounts`, takes the mount away from their next game
+pod. The files stay in the server directory, but the image then writes to a
+new anonymous volume again: a game such as Minecraft starts a fresh world, and
+whatever it saves there is lost with the pod. Keep affected servers stopped
+until the path is mounted again or their files are moved to where the image
+looks for them otherwise.
 
 ## Other fields
 

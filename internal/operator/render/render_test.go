@@ -417,6 +417,39 @@ func TestHostPortAndArgv(t *testing.T) {
 	}
 }
 
+// dataMounts lists where a container mounts the server PVC, as path=subPath.
+func dataMounts(c corev1.Container) string {
+	var out []string
+	for _, m := range c.VolumeMounts {
+		if m.Name == "data" {
+			out = append(out, m.MountPath+"="+m.SubPath)
+		}
+	}
+	return strings.Join(out, ",")
+}
+
+func TestServerDirMounts(t *testing.T) {
+	serverDir := "volumes/" + uuid
+	base := ContainerHome + "=" + serverDir + ",/etc/machine-id=machine-id"
+	if got := dataMounts(GamePodTemplate(testInput(t, nil)).Spec.Containers[0]); got != base {
+		t.Fatalf("default mounts %s", got)
+	}
+	in := testInput(t, func(i *Input) { i.ServerDirMounts = []string{"/data", "/config"} })
+	tmpl := GamePodTemplate(in)
+	if got, want := dataMounts(tmpl.Spec.Containers[0]), base+",/data="+serverDir+",/config="+serverDir; got != want {
+		t.Fatalf("mounts %s, want %s", got, want)
+	}
+	// Only the game container: the init containers never see the server files.
+	for _, c := range tmpl.Spec.InitContainers {
+		if got := dataMounts(c); got != "" {
+			t.Fatalf("init container %s mounts %s", c.Name, got)
+		}
+	}
+	if TemplateHash(tmpl) == TemplateHash(GamePodTemplate(testInput(t, nil))) {
+		t.Fatal("the extra mounts must change the template hash")
+	}
+}
+
 func TestServices(t *testing.T) {
 	in := testInput(t, nil)
 	svc := ExposureService(in)

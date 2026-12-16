@@ -351,21 +351,7 @@ func GamePodTemplate(in *Input) corev1.PodTemplateSpec {
 		Resources:       smallResources(),
 	}
 
-	gameMounts := []corev1.VolumeMount{
-		{Name: "data", MountPath: ContainerHome, SubPath: "volumes/" + uuid},
-		{Name: "data", MountPath: "/etc/machine-id", SubPath: "machine-id", ReadOnly: true},
-		{Name: "pelican", MountPath: "/pelican/bin", SubPath: "bin", ReadOnly: true},
-		{Name: "pelican", MountPath: "/pelican/etc", SubPath: "etc", ReadOnly: true},
-		// The shim's readiness file.
-		{Name: "pelican", MountPath: "/pelican/run", SubPath: "run"},
-		{Name: "tmp", MountPath: "/tmp"},
-	}
-	if generatePasswd {
-		gameMounts = append(gameMounts,
-			corev1.VolumeMount{Name: "pelican", MountPath: "/etc/passwd", SubPath: "etc/passwd", ReadOnly: true},
-			corev1.VolumeMount{Name: "pelican", MountPath: "/etc/group", SubPath: "etc/group", ReadOnly: true},
-		)
-	}
+	gameMounts := gameVolumeMounts(in, generatePasswd)
 	agentAddr := fmt.Sprintf("%s:%d", names.AgentService(uuid), ShimPort)
 	readyPort := GameReadyPort(in)
 	gameCmd := []string{"/pelican/bin/shim", "run", "--agent", agentAddr, "--ready-addr", fmt.Sprintf(":%d", readyPort), "--argv-file", ArgvFile, "--dir", ContainerHome, "--grace-period", fmt.Sprintf("%ds", gracePeriod(cls))}
@@ -463,6 +449,32 @@ func GamePodTemplate(in *Input) corev1.PodTemplateSpec {
 // Pending instead of joining a stray peer elsewhere. It is added after the
 // template hash: the pin only matters when a pod is scheduled, and a change
 // must not mark a running pod for recreation.
+// gameVolumeMounts returns the game container's mounts, the TLS CA bundle aside.
+func gameVolumeMounts(in *Input, generatePasswd bool) []corev1.VolumeMount {
+	serverDir := "volumes/" + in.UUID()
+	mounts := []corev1.VolumeMount{
+		{Name: "data", MountPath: ContainerHome, SubPath: serverDir},
+		{Name: "data", MountPath: "/etc/machine-id", SubPath: "machine-id", ReadOnly: true},
+		{Name: "pelican", MountPath: "/pelican/bin", SubPath: "bin", ReadOnly: true},
+		{Name: "pelican", MountPath: "/pelican/etc", SubPath: "etc", ReadOnly: true},
+		// The shim's readiness file.
+		{Name: "pelican", MountPath: "/pelican/run", SubPath: "run"},
+		{Name: "tmp", MountPath: "/tmp"},
+	}
+	// The same subPath again where the image keeps its files: the mount takes
+	// the place of the anonymous volume a VOLUME there would get.
+	for _, p := range in.ServerDirMounts {
+		mounts = append(mounts, corev1.VolumeMount{Name: "data", MountPath: p, SubPath: serverDir})
+	}
+	if generatePasswd {
+		mounts = append(mounts,
+			corev1.VolumeMount{Name: "pelican", MountPath: "/etc/passwd", SubPath: "etc/passwd", ReadOnly: true},
+			corev1.VolumeMount{Name: "pelican", MountPath: "/etc/group", SubPath: "etc/group", ReadOnly: true},
+		)
+	}
+	return mounts
+}
+
 func pinSharedIPNode(in *Input, tmpl *corev1.PodTemplateSpec) {
 	if in.SharedIPNode == "" || SharedIP(in) == "" {
 		return

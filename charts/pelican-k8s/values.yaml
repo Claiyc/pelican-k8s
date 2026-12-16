@@ -275,6 +275,10 @@ defaultClass:
         "ghcr.io/pelican-eggs/yolks:*": ["/bin/bash", "/entrypoint.sh"]
         "ghcr.io/pelican-eggs/steamcmd:*": ["/bin/bash", "/entrypoint.sh"]
         "ghcr.io/pelican-eggs/games:*": ["/bin/bash", "/entrypoint.sh"]
+      # Image glob → extra paths where the game container also mounts the
+      # server directory, for images that keep their files outside
+      # /home/container, e.g. "docker.io/itzg/minecraft-server:*": ["/data"].
+      serverDirMounts: {}
     terminationGracePeriodSeconds: 660
     suspendScalesToZero: false
     scheduling:

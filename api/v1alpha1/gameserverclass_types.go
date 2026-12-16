@@ -1,6 +1,10 @@
 package v1alpha1
 
 import (
+	"fmt"
+	"strings"
+	"unicode/utf8"
+
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -291,9 +295,52 @@ type ImageResolutionSpec struct {
 	PullSecrets    []string `json:"pullSecrets,omitempty"`
 	// EntrypointOverrides maps an image reference glob to the argv to run.
 	EntrypointOverrides map[string][]string `json:"entrypointOverrides,omitempty"`
+	// ServerDirMounts maps an image reference glob, matched like
+	// EntrypointOverrides, to extra paths where the game container also mounts
+	// the server directory, for images that keep their files somewhere other
+	// than /home/container (itzg/minecraft-server uses /data).
+	// +kubebuilder:validation:MaxProperties=64
+	ServerDirMounts map[string]ServerDirMountPaths `json:"serverDirMounts,omitempty"`
 	// PinDigest resolves tags to digests on every pod creation (Wings' pull-on-start).
 	// +kubebuilder:default=true
 	PinDigest *bool `json:"pinDigest,omitempty"`
+}
+
+// ServerDirMountPaths are absolute paths in the game container where the server
+// directory is mounted in addition to /home/container. A path must not equal,
+// contain or lie under a path pelican-k8s mounts itself or a kernel filesystem
+// (ServerDirMountReserved).
+// +kubebuilder:validation:MaxItems=8
+// +kubebuilder:validation:items:MaxLength=255
+// +kubebuilder:validation:items:Pattern=`^(/[^/]+)+$`
+// +kubebuilder:validation:XValidation:rule="self.all(p, !p.matches('(^|/)[.][.]?(/|$)'))",message="paths must not contain . or .. segments"
+// +kubebuilder:validation:XValidation:rule="self.all(p, ['/home/container', '/pelican', '/etc', '/tmp', '/proc', '/sys', '/dev'].all(r, p != r && !p.startsWith(r + '/') && !r.startsWith(p + '/')))",message="paths must not equal, contain or lie under /home/container, /pelican, /etc, /tmp, /proc, /sys or /dev"
+// +listType=set
+type ServerDirMountPaths []string
+
+// ServerDirMountReserved are the paths a serverDirMounts entry must not equal,
+// contain or lie under: the ones pelican-k8s mounts in the game container and
+// the kernel filesystems. The CRD's validation rule repeats the list.
+var ServerDirMountReserved = []string{"/home/container", "/pelican", "/etc", "/tmp", "/proc", "/sys", "/dev"}
+
+// CheckServerDirMount reports why p cannot be a serverDirMounts path, or nil.
+// It applies the CRD's rules again, for classes stored before them.
+func CheckServerDirMount(p string) error {
+	// maxLength in the CRD counts characters, not bytes.
+	if !strings.HasPrefix(p, "/") || utf8.RuneCountInString(p) > 255 {
+		return fmt.Errorf("%q is not an absolute path of at most 255 characters", p)
+	}
+	for _, seg := range strings.Split(p[1:], "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return fmt.Errorf("%q has an empty, . or .. segment", p)
+		}
+	}
+	for _, r := range ServerDirMountReserved {
+		if p == r || strings.HasPrefix(p, r+"/") || strings.HasPrefix(r, p+"/") {
+			return fmt.Errorf("%q overlaps %s, which pelican-k8s mounts itself", p, r)
+		}
+	}
+	return nil
 }
 
 // ImagesSpec names the pelican-k8s images injected into game pods.

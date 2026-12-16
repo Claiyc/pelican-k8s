@@ -906,6 +906,7 @@ func (r *GameServerReconciler) resolveImage(s *scope) error {
 			s.in.Argv = argv
 		}
 	}
+	s.in.ServerDirMounts = r.serverDirMounts(s, image)
 
 	pin := (cls.PinDigest == nil || *cls.PinDigest) && !neverPull && r.Resolver != nil
 	if !pin {
@@ -930,6 +931,26 @@ func (r *GameServerReconciler) resolveImage(s *scope) error {
 	}
 	s.in.Image = render.ContainerImageRef(image, digest)
 	return nil
+}
+
+// serverDirMounts returns the class's extra server directory paths for the
+// image, without duplicates and without paths the class's CRD should have
+// refused, which it reports with an event.
+func (r *GameServerReconciler) serverDirMounts(s *scope, image string) []string {
+	paths, _ := imageresolve.MatchOverride(image, s.class.Spec.ImageResolution.ServerDirMounts)
+	var out []string
+	seen := map[string]bool{}
+	for _, p := range paths {
+		if err := v1alpha1.CheckServerDirMount(p); err != nil {
+			r.event(s, corev1.EventTypeWarning, "ServerDirMountRefused", "class %s: serverDirMounts for %s: %v", s.class.Name, image, err)
+			continue
+		}
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // lastTermination returns a key for the last termination of the game
