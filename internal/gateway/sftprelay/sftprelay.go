@@ -168,6 +168,21 @@ func wingsAlgorithms() ssh.Config {
 
 // Run serves until ctx ends.
 func (r *Relay) Run(ctx context.Context) error {
+	ln, err := net.Listen("tcp", r.Listen)
+	if err != nil {
+		return err
+	}
+	go func() {
+		<-ctx.Done()
+		ln.Close()
+	}()
+	r.Log.Info("sftp relay listening", "addr", r.Listen, "hostkey", ssh.FingerprintSHA256(r.HostKey.PublicKey()))
+	return r.serve(ctx, ln, r.serverConfig)
+}
+
+// serverConfig returns the SSH configuration of one connection. Its
+// authentication runs under ctx, which ends with the handshake deadline.
+func (r *Relay) serverConfig(ctx context.Context) *ssh.ServerConfig {
 	conf := &ssh.ServerConfig{
 		Config:       wingsAlgorithms(),
 		MaxAuthTries: 6,
@@ -182,20 +197,15 @@ func (r *Relay) Run(ctx context.Context) error {
 		},
 	}
 	conf.AddHostKey(r.HostKey)
-	ln, err := net.Listen("tcp", r.Listen)
-	if err != nil {
-		return err
-	}
-	go func() {
-		<-ctx.Done()
-		ln.Close()
-	}()
-	r.Log.Info("sftp relay listening", "addr", r.Listen, "hostkey", ssh.FingerprintSHA256(r.HostKey.PublicKey()))
-	return r.serve(ctx, ln, conf)
+	return conf
 }
 
+// configFunc returns the SSH configuration of a connection whose handshake
+// ends with ctx.
+type configFunc func(ctx context.Context) *ssh.ServerConfig
+
 // serve accepts connections until ctx ends.
-func (r *Relay) serve(ctx context.Context, ln net.Listener, conf *ssh.ServerConfig) error {
+func (r *Relay) serve(ctx context.Context, ln net.Listener, conf configFunc) error {
 	maxPending := orDefault(r.MaxPending, DefaultMaxPending)
 	// One address cannot hold more than the total.
 	perIP := min(orDefault(r.MaxPendingPerIP, DefaultMaxPendingPerIP), maxPending)
@@ -258,12 +268,17 @@ func orDefault[T time.Duration | int](v, def T) T {
 
 // handshake runs the SSH handshake, authentication included, within the
 // relay's handshake timeout, and counts the connection as pending until then.
-func (r *Relay) handshake(nconn net.Conn, conf *ssh.ServerConfig, key string) (*ssh.ServerConn, <-chan ssh.NewChannel, <-chan *ssh.Request, error) {
+// The Panel calls of the authentication end with the deadline too, so a slot
+// is not held past it.
+func (r *Relay) handshake(ctx context.Context, nconn net.Conn, conf configFunc, key string) (*ssh.ServerConn, <-chan ssh.NewChannel, <-chan *ssh.Request, error) {
 	defer r.pending.release(key)
-	if err := nconn.SetDeadline(time.Now().Add(orDefault(r.HandshakeTimeout, DefaultHandshakeTimeout))); err != nil {
+	deadline := time.Now().Add(orDefault(r.HandshakeTimeout, DefaultHandshakeTimeout))
+	hctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	if err := nconn.SetDeadline(deadline); err != nil {
 		return nil, nil, nil, err
 	}
-	sconn, chans, reqs, err := ssh.NewServerConn(nconn, conf)
+	sconn, chans, reqs, err := ssh.NewServerConn(nconn, conf(hctx))
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -295,9 +310,9 @@ func (r *Relay) authenticate(ctx context.Context, conn ssh.ConnMetadata, typ rem
 	return &ssh.Permissions{Extensions: map[string]string{"uuid": resp.Server, "user": resp.User, "session": cred}}, nil
 }
 
-func (r *Relay) handle(ctx context.Context, nconn net.Conn, conf *ssh.ServerConfig, key string) {
+func (r *Relay) handle(ctx context.Context, nconn net.Conn, conf configFunc, key string) {
 	defer nconn.Close()
-	sconn, chans, reqs, err := r.handshake(nconn, conf, key)
+	sconn, chans, reqs, err := r.handshake(ctx, nconn, conf, key)
 	if err != nil {
 		return
 	}

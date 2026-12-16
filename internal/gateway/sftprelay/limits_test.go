@@ -81,8 +81,9 @@ func TestEveryMinute(t *testing.T) {
 	}
 }
 
-// serveRelay runs the relay's accept loop on a local listener.
-func serveRelay(t *testing.T, r *Relay) string {
+// serveRelay runs the relay's accept loop on a local listener, with password
+// logins that check passwd under the handshake's context.
+func serveRelay(t *testing.T, r *Relay, passwd func(ctx context.Context) error) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -90,10 +91,17 @@ func serveRelay(t *testing.T, r *Relay) string {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	conf := &ssh.ServerConfig{NoClientAuth: false, PasswordCallback: func(ssh.ConnMetadata, []byte) (*ssh.Permissions, error) {
-		return nil, errors.New("no")
-	}}
-	conf.AddHostKey(mustSigner(t))
+	hostKey := mustSigner(t)
+	conf := func(hctx context.Context) *ssh.ServerConfig {
+		c := &ssh.ServerConfig{PasswordCallback: func(ssh.ConnMetadata, []byte) (*ssh.Permissions, error) {
+			if passwd != nil {
+				return nil, passwd(hctx)
+			}
+			return nil, errors.New("no")
+		}}
+		c.AddHostKey(hostKey)
+		return c
+	}
 	done := make(chan struct{})
 	go func() { _ = r.serve(ctx, ln, conf); close(done) }()
 	t.Cleanup(func() { ln.Close(); <-done })
@@ -125,7 +133,7 @@ func closedWithin(c net.Conn, wait time.Duration) (sent []byte, closed bool) {
 
 // A client that never completes the SSH handshake is disconnected.
 func TestHandshakeTimeout(t *testing.T) {
-	addr := serveRelay(t, &Relay{HandshakeTimeout: 300 * time.Millisecond, Log: slog.Default()})
+	addr := serveRelay(t, &Relay{HandshakeTimeout: 300 * time.Millisecond, Log: slog.Default()}, nil)
 	start := time.Now()
 	sent, closed := closedWithin(silent(t, addr), 5*time.Second)
 	if !closed {
@@ -142,7 +150,7 @@ func TestHandshakeTimeout(t *testing.T) {
 // Connections over the per-address limit are closed at once, before the SSH
 // banner; a slot frees when a pending connection ends.
 func TestPendingLimitPerIP(t *testing.T) {
-	addr := serveRelay(t, &Relay{HandshakeTimeout: time.Minute, MaxPendingPerIP: 2, Log: slog.Default()})
+	addr := serveRelay(t, &Relay{HandshakeTimeout: time.Minute, MaxPendingPerIP: 2, Log: slog.Default()}, nil)
 	first, second := silent(t, addr), silent(t, addr)
 	for _, c := range []net.Conn{first, second} {
 		// The banner shows the relay accepted it.
@@ -171,7 +179,7 @@ func TestPendingLimitPerIP(t *testing.T) {
 }
 
 func TestPendingLimitTotal(t *testing.T) {
-	addr := serveRelay(t, &Relay{HandshakeTimeout: time.Minute, MaxPending: 1, MaxPendingPerIP: 5, Log: slog.Default()})
+	addr := serveRelay(t, &Relay{HandshakeTimeout: time.Minute, MaxPending: 1, MaxPendingPerIP: 5, Log: slog.Default()}, nil)
 	c := silent(t, addr)
 	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if _, err := c.Read(make([]byte, 1)); err != nil {
@@ -206,12 +214,41 @@ func TestAcceptErrorsBackOff(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	r := &Relay{Log: slog.New(slog.DiscardHandler)}
-	go func() { _ = r.serve(ctx, l, &ssh.ServerConfig{}); close(done) }()
+	go func() {
+		_ = r.serve(ctx, l, func(context.Context) *ssh.ServerConfig { return &ssh.ServerConfig{} })
+		close(done)
+	}()
 	time.Sleep(200 * time.Millisecond)
 	cancel()
 	<-done
 	// 5+10+20+40+80 ms: about six calls in 200ms, not thousands.
 	if n := l.calls.Load(); n > 10 {
 		t.Fatalf("%d Accept calls in 200ms", n)
+	}
+}
+
+// A login still waiting for the Panel when the handshake deadline passes is
+// cancelled with it, so its pending slot is not held longer.
+func TestAuthenticationEndsWithTheHandshake(t *testing.T) {
+	ended := make(chan time.Duration, 1)
+	addr := serveRelay(t, &Relay{HandshakeTimeout: 300 * time.Millisecond, Log: slog.Default()}, func(ctx context.Context) error {
+		start := time.Now()
+		<-ctx.Done() // the Panel never answers
+		ended <- time.Since(start)
+		return ctx.Err()
+	})
+	go func() {
+		c, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{User: "u.12345678", Auth: []ssh.AuthMethod{ssh.Password("x")}, HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 5 * time.Second}) //nolint:gosec // test server
+		if err == nil {
+			_ = c.Close()
+		}
+	}()
+	select {
+	case d := <-ended:
+		if d > 300*time.Millisecond {
+			t.Fatalf("authentication ran %v past a 300ms handshake", d)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("authentication outlived the handshake deadline")
 	}
 }
