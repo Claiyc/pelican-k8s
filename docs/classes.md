@@ -236,6 +236,14 @@ contain or lie under `/home/container`, `/pelican`, `/etc`, `/tmp`, `/proc`,
 install Job still writes to `/mnt/server`. A change gives each server a new
 game pod once the process is offline.
 
+Removing a path that servers already use, or going back to a pelican-k8s
+version without `serverDirMounts`, takes the mount away from their next game
+pod. The files stay in the server directory, but the image then writes to a
+new anonymous volume again: a game such as Minecraft starts a fresh world, and
+whatever it saves there is lost with the pod. Keep affected servers stopped
+until the path is mounted again or their files are moved to where the image
+looks for them otherwise.
+
 ## Other fields
 
 | Field | Default | Meaning |
