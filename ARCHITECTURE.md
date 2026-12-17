@@ -576,7 +576,8 @@ requests, each with an `id` that the shim's `reply{ok, error, status}` repeats, 
 events:
 
 - `start{env, stop}`: spawn the argv in a PTY, process group of its own, `cwd=/home/container`, the
-  environment from the agent merged over the container's. The argv is the container's `args` when the
+  environment from the agent merged over the container's, and both over `TERM=xterm`, which Docker
+  gives a container with a TTY. The argv is the container's `args` when the
   operator resolved one (class `entrypointOverrides` or registry lookup, §7.5), otherwise
   `/pelican/etc/argv` written by `probe-entrypoint` (`/bin/bash /entrypoint.sh`, or `/bin/sh` when the
   image has no bash). `/tmp` is emptied and the ring buffer reset before each start. `stop` is Wings'
@@ -1237,7 +1238,8 @@ generation (not a reinstall).
    - egg variables and the derived `SERVER_*`/`STARTUP` via `envFrom` the `gs-<uuid>-env` Secret;
      `HOME=/mnt/server`
    - command: `shim install-run --log /pelican/install/output.log --exit /pelican/install/exit-code --chown <uid>:<uid> --chown-path /mnt/server -- <entrypoint> /mnt/install/install.sh`;
-     after the script the shim `chown -R`s `/mnt/server` to the game UID. When the pod is terminated
+     the script runs in a PTY with `TERM=xterm` unless the environment sets `TERM`, as in Wings'
+     installer container, which has a TTY. After the script the shim `chown -R`s `/mnt/server` to the game UID. When the pod is terminated
      (the Job is deleted, times out or is evicted) the shim ends the script, writes no `exit-code` and
      exits non-zero, so the pod and the Job fail.
 5. **Completion.** When `exit-code` appears or the Job fails or times out, the installer writes
