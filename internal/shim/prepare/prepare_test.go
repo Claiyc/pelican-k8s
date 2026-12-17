@@ -150,6 +150,33 @@ func TestProbe(t *testing.T) {
 	}
 }
 
+// The install script gets TERM=xterm, as Wings' installer container with a TTY
+// does, unless the Job's environment sets TERM.
+func TestInstallRunTerm(t *testing.T) {
+	for _, tc := range []struct{ name, jobEnv, want string }{
+		{name: "default", want: "term:xterm:"},
+		{name: "job", jobEnv: "vt100", want: "term:vt100:"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.jobEnv != "" {
+				t.Setenv("TERM", tc.jobEnv)
+			} else {
+				t.Setenv("TERM", "")
+				os.Unsetenv("TERM")
+			}
+			dir := t.TempDir()
+			r := InstallRun{Argv: []string{"/bin/sh", "-c", `echo "term:${TERM:-none}:"`}, LogFile: filepath.Join(dir, "log"), ExitFile: filepath.Join(dir, "exit"), Stdout: os.Stderr}
+			if _, err := r.Run(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			log, _ := os.ReadFile(r.LogFile)
+			if !strings.Contains(string(log), tc.want) {
+				t.Fatalf("script saw %q, want %q", log, tc.want)
+			}
+		})
+	}
+}
+
 func TestInstallRun(t *testing.T) {
 	dir := t.TempDir()
 	server := filepath.Join(dir, "server")

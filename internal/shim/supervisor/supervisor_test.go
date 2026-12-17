@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -646,13 +647,14 @@ func TestProcessTerm(t *testing.T) {
 			if _, err := c.Start(ctx, tc.startEnv, nil); err != nil {
 				t.Fatal(err)
 			}
+			line := regexp.MustCompile(`term:[^:\n]*:`)
 			var collected string
-			for !strings.Contains(collected, "term:") || !strings.Contains(collected, "\n") {
+			for !line.MatchString(collected) {
 				ev := waitEvent(t, c, protocol.TypeOutput, 3*time.Second)
 				collected += string(ev.Data)
 			}
-			if !strings.Contains(collected, tc.want) {
-				t.Fatalf("process saw %q, want %q", collected, tc.want)
+			if got := line.FindString(collected); got != tc.want {
+				t.Fatalf("process saw %q, want %q", got, tc.want)
 			}
 		})
 	}

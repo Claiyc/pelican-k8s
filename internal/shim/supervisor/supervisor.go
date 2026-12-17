@@ -651,9 +651,9 @@ func (s *Supervisor) start(env []string) error {
 
 	cmd := exec.Command(argv[0], argv[1:]...) //nolint:gosec // running the egg's startup command is the product, as in Wings
 	cmd.Dir = s.o.Dir
-	// Docker gives a container with a TTY, which Wings always asks for,
-	// TERM=xterm unless the image or the egg sets TERM. The shim token never
-	// reaches the game process.
+	// Wings always asks Docker for a TTY, and Docker then sets TERM=xterm
+	// unless the image or the egg sets TERM. The shim token never reaches the
+	// game process.
 	cmd.Env = WithoutKey(MergeEnv(MergeEnv([]string{"TERM=xterm"}, os.Environ()), env), protocol.TokenEnv)
 	// Detach the game from the shim's own signals: the process gets its own
 	// session and process group (pty.Start sets Setsid and Setctty).

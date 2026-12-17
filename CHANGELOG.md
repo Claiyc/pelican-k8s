@@ -7,7 +7,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
-* The game process gets `TERM=xterm` unless the image or the egg sets `TERM`, as a Docker container with a TTY does under Wings. Start scripts that look for a terminal, such as itzg/minecraft-server's, printed `tput: No value for $TERM and no -T specified` to the console on every start.
+* The game process gets `TERM=xterm` unless the image or the egg sets `TERM`, as a Docker container with a TTY does under Wings. Start scripts that look for a terminal, such as itzg/minecraft-server's, printed `tput: No value for $TERM and no -T specified` to the console on every start. Egg install scripts get the same default, as in Wings' installer container.
 
 ## [2.7.2] - 2026-12-16
 
