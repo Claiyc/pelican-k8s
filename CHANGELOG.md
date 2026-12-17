@@ -6,8 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.7.3] - 2026-12-17
+
 ### Fixed
 * The game process gets `TERM=xterm` unless the image or the egg sets `TERM`, as a Docker container with a TTY does under Wings. Start scripts that look for a terminal, such as itzg/minecraft-server's, printed `tput: No value for $TERM and no -T specified` to the console on every start. Egg install scripts get the same default, as in Wings' installer container.
+
+### What's Changed
+* build(deps): bump softprops/action-gh-release from 3.0.5 to 3.0.6 by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/224
+* Give egg install scripts TERM=xterm too by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/227
 
 ## [2.7.2] - 2026-12-16
 
@@ -426,7 +432,8 @@ with the Paper and Vanilla Minecraft eggs.
 - Local (`wings` adapter) backups live on the pod's scratch volume and do not survive pod recreation; use the S3 adapter.
 - Wings is pinned to a fork branch carrying four opt-in hooks until they are merged upstream.
 
-[Unreleased]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.2...HEAD
+[Unreleased]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.3...HEAD
+[2.7.3]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.2...v2.7.3
 [2.7.2]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.1...v2.7.2
 [2.7.1]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.0...v2.7.1
 [2.7.0]: https://github.com/Claiyc/pelican-k8s/compare/v2.6.0...v2.7.0
