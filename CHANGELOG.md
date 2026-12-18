@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.7.4] - 2026-12-18
+
+### What's Changed
+* build(deps): bump the codeql-action group with 3 updates by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/228
+* Allow scheduling slack in TestAuthenticationEndsWithTheHandshake by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/231
+* build(deps): bump golang.org/x/crypto from 0.61.0 to 0.62.0 in the golang-x group by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/232
+
 ## [2.7.3] - 2026-12-17
 
 ### Fixed
@@ -432,7 +439,8 @@ with the Paper and Vanilla Minecraft eggs.
 - Local (`wings` adapter) backups live on the pod's scratch volume and do not survive pod recreation; use the S3 adapter.
 - Wings is pinned to a fork branch carrying four opt-in hooks until they are merged upstream.
 
-[Unreleased]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.3...HEAD
+[Unreleased]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.4...HEAD
+[2.7.4]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.3...v2.7.4
 [2.7.3]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.2...v2.7.3
 [2.7.2]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.1...v2.7.2
 [2.7.1]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.0...v2.7.1
