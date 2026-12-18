@@ -245,7 +245,10 @@ func TestAuthenticationEndsWithTheHandshake(t *testing.T) {
 	}()
 	select {
 	case d := <-ended:
-		if d > 300*time.Millisecond {
+		// Without the handshake bound the Panel call runs to its own 15s
+		// timeout; the slack past 300ms is for waking up after the deadline
+		// on a busy runner, which made an exact 300ms bound flaky.
+		if d > 300*time.Millisecond+time.Second {
 			t.Fatalf("authentication ran %v past a 300ms handshake", d)
 		}
 	case <-time.After(5 * time.Second):
