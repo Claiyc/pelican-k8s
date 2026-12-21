@@ -13,6 +13,12 @@ updates:
     ignore:
       # Wings is pinned by hand to an upstream commit (docs/development.md).
       - dependency-name: github.com/pelican/wings
+      # controller-runtime is pinned to a main-branch commit: no release yet
+      # builds against k8s.io v0.38 (v0.25.x still uses structured-merge-diff
+      # v6). The pseudo-version sorts below v0.25.3, so without this Dependabot
+      # would "upgrade" back to a broken release. Drop once v0.26.0 is out.
+      - dependency-name: sigs.k8s.io/controller-runtime
+        versions: ["< 0.26.0"]
   - package-ecosystem: github-actions
     directory: /
     schedule: {interval: daily}
