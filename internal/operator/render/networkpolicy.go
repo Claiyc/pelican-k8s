@@ -48,7 +48,7 @@ func NetworkPolicy(in *Input) *networkingv1.NetworkPolicy {
 
 	np.Spec.Egress = append(np.Spec.Egress, dnsEgress(), internetEgress(net))
 	// Egress: the shim connection to its own agent.
-	shim := intstr.FromInt(ShimPort)
+	shim := intstr.FromInt32(ShimPort)
 	agent := ownPod(in, ComponentAgent)
 	np.Spec.Egress = append(np.Spec.Egress, networkingv1.NetworkPolicyEgressRule{
 		To:    []networkingv1.NetworkPolicyPeer{{PodSelector: &agent}},
@@ -84,7 +84,7 @@ func AgentNetworkPolicy(in *Input) *networkingv1.NetworkPolicy {
 		},
 	}
 	// Ingress: agent ports from the gateway and operator, plus node CIDRs for kubelet probes.
-	agentPort, sftpPort, shimPort := intstr.FromInt(AgentPort), intstr.FromInt(SFTPPort), intstr.FromInt(ShimPort)
+	agentPort, sftpPort, shimPort := intstr.FromInt32(AgentPort), intstr.FromInt32(SFTPPort), intstr.FromInt32(ShimPort)
 	np.Spec.Ingress = append(np.Spec.Ingress, networkingv1.NetworkPolicyIngressRule{
 		From:  []networkingv1.NetworkPolicyPeer{systemPeer},
 		Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &agentPort}, {Protocol: &tcp, Port: &sftpPort}},
@@ -105,7 +105,7 @@ func AgentNetworkPolicy(in *Input) *networkingv1.NetworkPolicy {
 
 	// Egress: DNS, the internet (remote pulls, S3 uploads) and the gateway's remote API.
 	np.Spec.Egress = append(np.Spec.Egress, dnsEgress(), internetEgress(net))
-	gw := intstr.FromInt(GatewayPort)
+	gw := intstr.FromInt32(GatewayPort)
 	np.Spec.Egress = append(np.Spec.Egress, networkingv1.NetworkPolicyEgressRule{
 		To:    []networkingv1.NetworkPolicyPeer{systemPeer},
 		Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &gw}},
@@ -123,7 +123,7 @@ func ownPod(in *Input, component string) metav1.LabelSelector {
 // after service DNAT, so both 53 and the 5353 OpenShift/CoreDNS listens on are needed.
 func dnsEgress() networkingv1.NetworkPolicyEgressRule {
 	tcp, udp := corev1.ProtocolTCP, corev1.ProtocolUDP
-	dns, dnsAlt := intstr.FromInt(53), intstr.FromInt(5353)
+	dns, dnsAlt := intstr.FromInt32(53), intstr.FromInt32(5353)
 	return networkingv1.NetworkPolicyEgressRule{
 		To:    []networkingv1.NetworkPolicyPeer{{NamespaceSelector: &metav1.LabelSelector{}}},
 		Ports: []networkingv1.NetworkPolicyPort{{Protocol: &udp, Port: &dns}, {Protocol: &tcp, Port: &dns}, {Protocol: &udp, Port: &dnsAlt}, {Protocol: &tcp, Port: &dnsAlt}},

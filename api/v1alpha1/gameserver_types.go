@@ -2,6 +2,9 @@ package v1alpha1
 
 import (
 	corev1 "k8s.io/api/core/v1"
+	// Kept on the deprecated alias package: controller-gen v0.23 only renders
+	// JSON from this path as an untyped preserve-unknown-fields schema; the new
+	// k8s.io/apiextensions-api path would add `type: object` to the CRDs.
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -79,12 +82,12 @@ type PanelSpec struct {
 	// configuration; the operator reads only uuid, meta.name, egg.id, suspended,
 	// container.image, build.* and allocations.*.
 	// +kubebuilder:pruning:PreserveUnknownFields
-	Settings apiextensionsv1.JSON `json:"settings"`
+	Settings apiextensionsv1.JSON `json:"settings"` //nolint:govet,staticcheck // see the import
 	// EnvironmentSecretRef names the Secret holding the egg variables (`settings.environment`).
 	EnvironmentSecretRef corev1.LocalObjectReference `json:"environmentSecretRef"`
 	// ProcessConfiguration is the raw `process_configuration` object from the Panel.
 	// +kubebuilder:pruning:PreserveUnknownFields
-	ProcessConfiguration apiextensionsv1.JSON `json:"processConfiguration"`
+	ProcessConfiguration apiextensionsv1.JSON `json:"processConfiguration"` //nolint:govet,staticcheck // see the import
 	// PanelRevision is a hash of the settings and process configuration last applied.
 	PanelRevision string `json:"panelRevision,omitempty"`
 }

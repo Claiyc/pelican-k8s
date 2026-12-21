@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	apiextensionsv1 "k8s.io/apiextensions-api/pkg/apis/apiextensions/v1"
 )
 
 const sample = `{"id":1,"uuid":"1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d","meta":{"name":"Survival SMP","description":""},"suspended":false,
