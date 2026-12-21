@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.7.5] - 2026-12-21
+
+### What's Changed
+* build(deps): bump SonarSource/sonarqube-scan-action from 8.5.1 to 9.0.0 by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/234
+* build(deps): bump the kubernetes group with 4 updates by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/233
+
 ## [2.7.4] - 2026-12-18
 
 ### What's Changed
@@ -439,7 +445,8 @@ with the Paper and Vanilla Minecraft eggs.
 - Local (`wings` adapter) backups live on the pod's scratch volume and do not survive pod recreation; use the S3 adapter.
 - Wings is pinned to a fork branch carrying four opt-in hooks until they are merged upstream.
 
-[Unreleased]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.4...HEAD
+[Unreleased]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.5...HEAD
+[2.7.5]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.4...v2.7.5
 [2.7.4]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.3...v2.7.4
 [2.7.3]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.2...v2.7.3
 [2.7.2]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.1...v2.7.2
