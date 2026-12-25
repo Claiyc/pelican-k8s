@@ -17,7 +17,7 @@ No separate worker/scheduler Deployment is needed or wanted.
 
 ```
 charts/pelican-panel/
-  Chart.yaml            name pelican-panel, version 0.1.8, appVersion v1.0.0
+  Chart.yaml            name pelican-panel, version 0.1.9, appVersion v1.0.1
   values.yaml           fully commented defaults
   values.schema.json    types, allowed values and defaults of every value, checked by Helm
   README.md             every value documented
@@ -313,6 +313,20 @@ Dotenv never overrides a real environment variable, so anything this chart puts
 in the ConfigMap silently wins over the UI. Keep the ConfigMap minimal if you
 want to manage a setting from the web UI - or manage it in `panel.extraEnv` and
 treat the UI field as read-only.
+
+### Eggs and webhooks on private addresses
+
+The Panel downloads eggs from a URL (imports and the daily update check) and
+delivers webhooks only when the host resolves to public addresses. An egg
+repository or webhook receiver inside the cluster or on the local network has to
+be listed, by host name, address or CIDR range, separated by commas:
+
+```yaml
+panel:
+  extraEnv:
+    APP_EGG_ALLOWED_HOSTS: "git.example.lan"
+    APP_WEBHOOK_ALLOWED_HOSTS: "n8n.automation.svc,hooks.example.lan"
+```
 
 ---
 

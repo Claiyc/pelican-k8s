@@ -9,10 +9,10 @@ Wings node.
 | Repo | Commit | Notes |
 |---|---|---|
 | `github.com/pelican/wings` | `dd9f16d` (2026-12-09, `v1.0.0`) | Go module `github.com/pelican/wings`, MIT; Docker client `github.com/moby/moby` |
-| `github.com/pelican/panel` | `c9f8b89` (2026-12-09, `v1.0.0`) | Laravel 13 / Filament 5, AGPL-3.0 |
+| `github.com/pelican/panel` | `22397aa` (2026-12-24, `v1.0.1`) | Laravel 13 / Filament 5, AGPL-3.0 |
 
-Paths below are relative to the respective repo root. Both are at their first stable release
-(Panel `v1.0.0`, Wings `v1.0.0`); **re-verify this document when bumping versions**.
+Paths below are relative to the respective repo root. The basis is Panel `v1.0.1` and Wings
+`v1.0.0`; **re-verify this document when bumping versions**.
 
 ---
 
@@ -69,7 +69,7 @@ Paths below are relative to the respective repo root. Both are at their first st
 | File download | `FileController.php:95-103` | `file_path`, `server_uuid`, `user_uuid` | 15 min | `server_uuid` |
 | File upload | `FileUploadController.php:47-52` | `server_uuid`, `user_uuid` | 15 min | `server_uuid` |
 | Backup download | `WingsBackupSchema.php:63-66,77-100` | `backup_uuid`, `server_uuid`, `user_uuid` | 15 min | `server_uuid` |
-| Backup restore link | `WingsBackupSchema.php:72-100` | `backup_uuid`, `server_uuid`; no `user_uuid`; `jti = sha256('restore' . server_uuid)` | 60 min for a restore (`ServerRestoreService.php:33`), 5 min for the Panel's own config read (`BackupConfigResolver.php:73`) | `server_uuid` |
+| Backup restore link | `WingsBackupSchema.php:72-100` | `backup_uuid`, `server_uuid`; no `user_uuid`; `jti = sha256('restore' . server_uuid)` | 60 min for a restore (`ServerRestoreService.php:33`), 5 min for the Panel's own config read (`BackupConfigResolver.php:72`) | `server_uuid` |
 | Transfer | `TransferServerService.php:116-120` | `sub = server uuid` | 15 min | `sub` |
 
 Both backup tokens are signed with the token of the node that holds the backup and point at its
@@ -212,14 +212,15 @@ Panel callers:
 | `DELETE /api/servers/{s}/backup/{b}` | `WingsBackupSchema::deleteBackup` (`:32-61`) | when the backup still has its server; on a `404` for a backup with a `server_uuid` it continues with `deleteKept` |
 | `DELETE /api/backups/{server_uuid}/{b}` | `DaemonBackupRepository::deleteKept` (`:70-73`) to `Backup::sourceNode()` (`WingsBackupSchema.php:48-53`) | backup without a server, or after that `404`; a `404` is ignored (`:54-60`) |
 | `DELETE /api/servers/{s}?keep_backups=1` | `DaemonServerRepository::delete(true)` (`:149-152`) | deletion with kept backups, below |
-| `GET <node>/download/backup?token=` | `BackupConfigResolver` (`:55-81,128-153`) | a `wings` backup the Panel has no `pelican_config` for: restore link with 5 min TTL, plain `Http` (no bearer token, no User-Agent check, TLS verified), 10 s timeout, 5 s connect, at most 3 redirects, reads ≤ 256 KiB within 15 s. Uses the first tar entry if it is `.pelicanconfig` or `./.pelicanconfig` with typeflag `0`/NUL, ≤ 64 KiB, JSON (`:301-349`) |
+| `GET <node>/download/backup?token=` | `BackupConfigResolver` (`:54-80,127-152`) | a `wings` backup the Panel has no `pelican_config` for: restore link with 5 min TTL, plain `Http` (no bearer token, no User-Agent check, TLS verified), 10 s timeout, 5 s connect, at most 3 redirects, reads ≤ 256 KiB within 15 s. Uses the first tar entry if it is `.pelicanconfig` or `./.pelicanconfig` with typeflag `0`/NUL, ≤ 64 KiB, JSON (`:175-223`) |
 | `POST /api/servers/{s}/power {start}` | `ServerRestoreService::complete` (`:158-164`) | after a successful new-server restore with *start on completion*, unless suspended |
 
 **Restore into a new server** (admin panel, server create permission; `CreateServerFromBackupAction.php`):
 
 1. The form is prefilled from the source's configuration (`CreateServer.php:152-206`); the node defaults to
    the backup's node (`:457-465`). For the daemon `skip_scripts` is forced on and `start_on_completion`
-   off (`:1220-1226`); an administrator's URL must resolve to public addresses only (`:1241-1243`).
+   off (`:1220-1226`); an administrator's URL must resolve to public addresses only and carry no
+   username or password (`user:pass@`; `:1241-1243`, `ExternalUrlFetcher.php:158-166`).
 2. A `server_restores` row (`pending`) is written in the transaction that creates the server, before
    `POST /api/servers` (`ServerCreationService.php:115-130`, `beforeDaemon`).
 3. Wings skips the install script and reports `POST /api/remote/servers/{uuid}/install`; the queued
@@ -293,25 +294,25 @@ resolves the groups and diffs the result against this table.
 
 *[inferred]* Wings' `SetArchiveStatus` posts `/servers/{uuid}/archive`, which has no Panel route (dead code).
 
-State reads: `Server::retrieveStatus()` (`Server.php:539-565`) answers `missing` without asking while the
+State reads: `Server::retrieveStatus()` (`Server.php:540-566`) answers `missing` without asking while the
 node is under maintenance, and otherwise caches `DaemonServerRepository::getState()`
 (`DaemonServerRepository.php:68-79`: `GET /api/servers/{uuid}`, 1 s connect and 1 s total) for 15 s.
 A `404` is `missing`. A connection error, a User-Agent mismatch, any other 4xx/5xx, or a 200 without a
 valid `state` also answers `missing` and marks the whole node unreachable for 15 s (`Node.php:493-501`);
 while it is marked, servers on that node without a cached status are `missing` without a request.
-`retrieveResources()` (`Server.php:570-595`) does the same through `getDetailsIfAnswered()`
+`retrieveResources()` (`Server.php:571-596`) does the same through `getDetailsIfAnswered()`
 (`DaemonServerRepository.php:32-62`) and reads `utilization`. A pushed `container/status` value wins for
 up to 1 h (`ServerContainersController.php:17-29`); the push also drops the client API's cached
 utilization (`resources:{uuid}`).
 
 Server lists (admin and user `ListServers`, `PreloadsServerDaemonDetails`) fill those caches first
-(`Server::preloadDaemonDetails`, `Server.php:603-671`): one `GET /api/servers` per node on the page,
+(`Server::preloadDaemonDetails`, `Server.php:604-672`): one `GET /api/servers` per node on the page,
 1 s connect and 5 s total, cached as the node's snapshot for 15 s. A node with only one server on the
 page and no snapshot is skipped, so that server is read on its own. Entries seed the status and
 utilization caches only where they are empty; a server missing from the list is `missing`. When the
 list call answers nothing the node is marked unreachable, so every server on it without a cached
 status is `missing` for 15 s. A power action clears the server's caches and the node's snapshot
-(`Server::forgetStatus`, `:676-683`).
+(`Server::forgetStatus`, `:677-684`).
 
 ---
 
@@ -369,7 +370,7 @@ the Panel pre-expands every other placeholder (`{{server.build.default.port}}`, 
 
 - Username format `^(?i)(.+)\.([a-z0-9]{8})$` → `<panel username>.<uuid_short>` (`sftp/server.go:34`).
   Panel connection string: `sftp://<user>.<uuid_short>@<daemon_sftp_alias ?? fqdn>:<daemon_sftp>`
-  (`app/Models/Server.php:746-748`).
+  (`app/Models/Server.php:747-749`).
 - Auth request `POST /api/remote/sftp/auth` with body
   `{type: password|public_key, username, password|authorized_key, ip, session_id, client_version}`
   (`remote/types.go:75-82`).

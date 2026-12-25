@@ -5,8 +5,8 @@ image `ghcr.io/pelican/panel`.
 
 | | |
 |---|---|
-| Chart version | `0.1.8` |
-| Default app version | `v1.0.0` |
+| Chart version | `0.1.9` |
+| Default app version | `v1.0.1` |
 | Kubernetes | `>= 1.22` (needs the `net.ipv4.ip_unprivileged_port_start` safe sysctl) |
 | Helm | `>= 3.9` |
 
@@ -219,7 +219,7 @@ against it when the file starts with
 | `panel.mail.scheme` | `MAIL_SCHEME` | `""` | `smtp` or `smtps`. |
 | `panel.mail.fromAddress` | `MAIL_FROM_ADDRESS` | `""` | Sender address. |
 | `panel.mail.fromName` | `MAIL_FROM_NAME` | `""` | Sender name. |
-| `panel.extraEnv` | | `{}` | Any other upstream variable, rendered into the ConfigMap. |
+| `panel.extraEnv` | | `{}` | Any other upstream variable, rendered into the ConfigMap, e.g. `APP_EGG_ALLOWED_HOSTS` and `APP_WEBHOOK_ALLOWED_HOSTS` (see [docs/panel.md](../../docs/panel.md), "Eggs and webhooks on private addresses"). |
 | `panel.extraEnvVars` | | `[]` | Raw `env:` entries (supports `valueFrom`), rendered through `tpl`. |
 | `panel.extraEnvFrom` | | `[]` | Raw `envFrom:` entries. |
 | `panel.existingSecret` | | `""` | Secret holding `APP_KEY` (**required for GitOps**). |

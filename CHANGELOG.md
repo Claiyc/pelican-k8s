@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Upgrade notes
+* Pelican Panel `v1.0.1` downloads eggs from a URL and delivers webhooks only when the host resolves to public addresses. If yours are inside the cluster or on the local network, list the hosts in `APP_EGG_ALLOWED_HOSTS` and `APP_WEBHOOK_ALLOWED_HOSTS` through the `pelican-panel` chart's `panel.extraEnv` (docs/panel.md).
+
+### Changed
+* The `pelican-panel` chart deploys Pelican Panel `v1.0.1` (chart `0.1.9`); docs/wings-panel-contract.md is re-verified against it.
+
 ## [2.7.5] - 2026-12-21
 
 ### What's Changed
