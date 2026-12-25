@@ -6,11 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-25
+
 ### Upgrade notes
 * Pelican Panel `v1.0.1` downloads eggs from a URL and delivers webhooks only when the host resolves to public addresses. If yours are inside the cluster or on the local network, list the hosts in `APP_EGG_ALLOWED_HOSTS` and `APP_WEBHOOK_ALLOWED_HOSTS` through the `pelican-panel` chart's `panel.extraEnv` (docs/panel.md).
 
 ### Changed
 * The `pelican-panel` chart deploys Pelican Panel `v1.0.1` (chart `0.1.9`); docs/wings-panel-contract.md is re-verified against it.
+
+### What's Changed
+* build(deps): bump softprops/action-gh-release from 3.0.6 to 3.1.0 by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/237
+* build(deps): bump golangci/golangci-lint-action from 9.3.0 to 10.0.0 by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/236
+* Bump the Panel chart to v1.0.1 and re-verify the contract by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/240
 
 ## [2.7.5] - 2026-12-21
 
@@ -451,7 +458,8 @@ with the Paper and Vanilla Minecraft eggs.
 - Local (`wings` adapter) backups live on the pod's scratch volume and do not survive pod recreation; use the S3 adapter.
 - Wings is pinned to a fork branch carrying four opt-in hooks until they are merged upstream.
 
-[Unreleased]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.5...HEAD
+[Unreleased]: https://github.com/Claiyc/pelican-k8s/compare/v2.8.0...HEAD
+[2.8.0]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.5...v2.8.0
 [2.7.5]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.4...v2.7.5
 [2.7.4]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.3...v2.7.4
 [2.7.3]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.2...v2.7.3
