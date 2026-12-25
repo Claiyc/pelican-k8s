@@ -4,7 +4,7 @@
 |---|---|
 | **Kubernetes** | ≥ 1.33, single- or multi-node (1.35+ recommended for in-place pod resize) |
 | **API group** | `pelican-k8s.io/v1alpha1` |
-| **Upstream basis** | Pelican Wings `v1.0.0` (`dd9f16d`), Pelican Panel `v1.0.0` (`c9f8b89`) (see [`docs/wings-panel-contract.md`](docs/wings-panel-contract.md)) |
+| **Upstream basis** | Pelican Wings `v1.0.0` (`dd9f16d`), Pelican Panel `v1.0.1` (`22397aa`) (see [`docs/wings-panel-contract.md`](docs/wings-panel-contract.md)) |
 
 ---
 
