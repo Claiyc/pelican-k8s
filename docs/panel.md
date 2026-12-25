@@ -325,7 +325,7 @@ be listed, by host name, address or CIDR range, separated by commas:
 panel:
   extraEnv:
     APP_EGG_ALLOWED_HOSTS: "git.example.lan"
-    APP_WEBHOOK_ALLOWED_HOSTS: "n8n.automation.svc,10.0.0.0/8"
+    APP_WEBHOOK_ALLOWED_HOSTS: "n8n.automation.svc,hooks.example.lan"
 ```
 
 ---

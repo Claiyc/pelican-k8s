@@ -220,7 +220,7 @@ Panel callers:
 1. The form is prefilled from the source's configuration (`CreateServer.php:152-206`); the node defaults to
    the backup's node (`:457-465`). For the daemon `skip_scripts` is forced on and `start_on_completion`
    off (`:1220-1226`); an administrator's URL must resolve to public addresses only and carry no
-   credentials (`:1241-1243`, `ExternalUrlFetcher.php:158-166`).
+   username or password (`user:pass@`; `:1241-1243`, `ExternalUrlFetcher.php:158-166`).
 2. A `server_restores` row (`pending`) is written in the transaction that creates the server, before
    `POST /api/servers` (`ServerCreationService.php:115-130`, `beforeDaemon`).
 3. Wings skips the install script and reports `POST /api/remote/servers/{uuid}/install`; the queued
