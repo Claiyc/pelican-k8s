@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-27
+
 ### Added
 * An optional Panel plugin, attached to each release (docs/panel.md, section 9). It only displays. Users read on the console page why their server does not start or cannot be reached, and on the Backups page that local backups can disappear. Admins see the servers with a problem above the server list, the details of a server on its Kubernetes tab, and on a node's page what will fail because of the setup and which servers the Panel no longer lists on it.
 * The plugin's *Topology* tab on a node's page: an interactive 3D view of which Kubernetes node each server and its agent run on, refreshed every 10 seconds, from the gateway's new `GET /api/pelican-k8s/v1/topology`.
@@ -19,6 +21,22 @@ All notable changes to this project are documented here. The format follows
 * The gateway sends the CORS headers Wings sends and answers preflight requests. Without them the Panel showed "Node is not reachable from your browser" on a working node, and the browser refused file uploads to it.
 * A server created without running its egg's install script (*Run Install Script?* off) finishes installing. It stayed in the phase `Installing`, and with a shared LoadBalancer address it never started.
 * The first server to start on a shared LoadBalancer address starts while its agent has work in progress, such as a backup or an SFTP session. Its game pod stayed `Pending` until the work ended.
+
+### What's Changed
+* panel-plugin: show setup problems and warn about local backups by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/242
+* operator: report an image that cannot be pulled as ImagePullFailed by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/244
+* panel-plugin: show where servers and agents run in a 3D view by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/245
+* panel-plugin: show what is wrong with a server by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/246
+* build(deps): bump codecov/codecov-action from 7.1.1 to 7.2.0 by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/247
+* Plan an optional Panel plugin, remove the v2 plan by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/184
+* ci: import the contract suite's egg from the repository by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/249
+* charts/pelican-panel: keep the Panel's plugins on the volume by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/250
+* panel-plugin: use Kubernetes terms for headings and labels by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/251
+* gateway: send Wings' CORS headers and answer preflight requests by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/252
+* operator: finish installs whose script is skipped by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/253
+* docs: mention the Panel plugin in the README by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/255
+* operator: schedule the first server on a shared address while its agent is busy by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/254
+* panel-plugin: put releases on a branch for the Pelican Hub by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/256
 
 ## [2.8.0] - 2026-12-25
 
@@ -472,7 +490,8 @@ with the Paper and Vanilla Minecraft eggs.
 - Local (`wings` adapter) backups live on the pod's scratch volume and do not survive pod recreation; use the S3 adapter.
 - Wings is pinned to a fork branch carrying four opt-in hooks until they are merged upstream.
 
-[Unreleased]: https://github.com/Claiyc/pelican-k8s/compare/v2.8.0...HEAD
+[Unreleased]: https://github.com/Claiyc/pelican-k8s/compare/v3.0.0...HEAD
+[3.0.0]: https://github.com/Claiyc/pelican-k8s/compare/v2.8.0...v3.0.0
 [2.8.0]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.5...v2.8.0
 [2.7.5]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.4...v2.7.5
 [2.7.4]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.3...v2.7.4
