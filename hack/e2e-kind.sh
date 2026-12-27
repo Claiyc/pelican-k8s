@@ -16,9 +16,10 @@ KIND_IMAGE=${KIND_IMAGE:-kindest/node:v1.36.4}
 TAG=${TAG:-contract}
 PANEL_IMAGE=${PANEL_IMAGE:-}
 GAME_IMAGE=${GAME_IMAGE:-ghcr.io/pelican-eggs/yolks:java_25}
-# The egg is pinned: it is test input, so only the Panel image varies between
-# runs.
-EGG_URL=${EGG_URL:-https://raw.githubusercontent.com/pelican-eggs/minecraft/9c122fd010ebb003d1990c0e9adbc96ccd6a9b2e/java/paper/egg-paper.yaml}
+# A copy of java/paper/egg-paper.yaml from pelican-eggs/minecraft at 9c122fd:
+# it is test input, so only the Panel image varies between runs, and importing
+# it needs no download.
+EGG_FILE=${EGG_FILE:-test/contract/egg-paper.yaml}
 # The Paper egg's installer refuses to run without one (PaperMC downloads API policy).
 EGG_USER_AGENT=${EGG_USER_AGENT:-pelican-k8s-contract (https://github.com/Claiyc/pelican-k8s)}
 KIND=${KIND:-kind}
@@ -108,7 +109,8 @@ kubectl -n pelican rollout status deploy/pelican-panel --timeout=5m
 until kubectl -n pelican exec deploy/pelican-panel -- curl -sf -o /dev/null http://localhost/up; do sleep 5; done
 ADMIN_PW=contract-$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')
 panel p:user:make --admin=1 --email=contract@example.com --username=admin --password="$ADMIN_PW" --no-interaction >/dev/null
-tinker '$s = app(App\Services\Eggs\Sharing\EggImporterService::class); $e = $s->fromUrl("'"$EGG_URL"'"); echo "egg ", $e->id, " ", $e->name, PHP_EOL;'
+kubectl -n pelican exec -i deploy/pelican-panel -- sh -c 'cat > /tmp/egg.yaml' < "$EGG_FILE"
+tinker '$s = app(App\Services\Eggs\Sharing\EggImporterService::class); $e = $s->fromContent(file_get_contents("/tmp/egg.yaml")); echo "egg ", $e->id, " ", $e->name, PHP_EOL;'
 NODE_IP=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
 panel p:node:make --name=k8s --description=contract --fqdn="$GW_FQDN" --public=1 --scheme=http --proxy=0 --maintenance=0 \
   --maxMemory=16384 --overallocateMemory=0 --maxDisk=100000 --overallocateDisk=0 --maxCpu=800 --overallocateCpu=0 --uploadSize=100 \
