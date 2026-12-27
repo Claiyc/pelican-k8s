@@ -27,6 +27,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Imports the packaged Panel plugin in the Panel image and renders the pages
+  # it touches (hack/test-panel-plugin.sh).
+  plugin:
+    name: Panel plugin
+    if: github.event.pull_request.draft != true || github.head_ref != 'release/next' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Render the Panel's pages with the plugin
+        env:
+          PANEL_IMAGE: ${{ (github.event_name == 'schedule' && 'ghcr.io/pelican/panel:latest') || inputs.panel_image }}
+        run: hack/test-panel-plugin.sh
+
   kind:
     name: Panel ${{ (github.event_name == 'schedule' && 'latest') || (inputs.panel_image || 'pinned') }} on kind
     if: github.event.pull_request.draft != true || github.head_ref != 'release/next' || github.event.pull_request.head.repo.full_name != github.repository

@@ -1,0 +1,16 @@
+{
+    "id": "pelican-k8s",
+    "name": "Pelican K8s",
+    "author": "Claiyc",
+    "version": "0.0.0",
+    "description": "Shows in the Panel what pelican-k8s nodes know and Wings has no place for. Display only.",
+    "category": "plugin",
+    "url": "https://github.com/Claiyc/pelican-k8s",
+    "update_url": "https://github.com/Claiyc/pelican-k8s/releases/latest/download/panel-plugin-update.json",
+    "namespace": "Claiyc\\PelicanK8s",
+    "class": "PelicanK8sPlugin",
+    "panels": ["admin", "server"],
+    "panel_version": "^1.0.1",
+    "api_version": 1,
+    "composer_packages": null
+}

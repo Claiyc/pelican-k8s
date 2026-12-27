@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+* An optional Panel plugin, attached to each release. It warns users that local backups can disappear and shows admins on a node's page what will fail because of the setup (docs/panel.md, section 9). It only displays.
+* The gateway answers `GET /api/pelican-k8s/v1/info` for the plugin; `gateway.nodePortRange` tells it about a changed `--service-node-port-range`.
+
 ## [2.8.0] - 2026-12-25
 
 ### Upgrade notes
