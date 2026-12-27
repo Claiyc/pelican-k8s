@@ -1,0 +1,64 @@
+{
+  "uuid": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+  "class": "default",
+  "phase": "Starting",
+  "node": "node-a",
+  "binding": {
+    "kind": "shared_address",
+    "address": "10.0.0.5",
+    "others": 1,
+    "nodes": []
+  },
+  "problems": [
+    {
+      "code": "image_pull_failed",
+      "severity": "danger",
+      "since": "2026-01-02T03:04:05Z",
+      "message": "about ImagePullFailed"
+    }
+  ],
+  "resources": {
+    "memory_limit_bytes": 1073741824,
+    "memory_request_bytes": 1073741824,
+    "cpu_limit_millicores": 2000,
+    "cpu_request_millicores": 500,
+    "volume_bytes": 2147483648
+  },
+  "pending": [
+    {
+      "reason": "TemplateChanged",
+      "message": "about TemplateChanged"
+    }
+  ],
+  "disk_shrink_refused": "about ShrinkRefused",
+  "last_exit": {
+    "code": 137,
+    "oom_killed": true,
+    "at": "2026-01-02T03:04:05Z"
+  },
+  "last_snapshot": "2026-01-02T03:04:05Z",
+  "snapshot_schedule": "0 4 * * *",
+  "conditions": [
+    {
+      "type": "GamePodReady",
+      "status": "False",
+      "reason": "ImagePullFailed",
+      "message": "about ImagePullFailed",
+      "since": "2026-01-02T03:04:05Z"
+    },
+    {
+      "type": "RecreatePending",
+      "status": "True",
+      "reason": "TemplateChanged",
+      "message": "about TemplateChanged",
+      "since": "2026-01-02T03:04:05Z"
+    },
+    {
+      "type": "DiskShrinkRefused",
+      "status": "True",
+      "reason": "ShrinkRefused",
+      "message": "about ShrinkRefused",
+      "since": "2026-01-02T03:04:05Z"
+    }
+  ]
+}

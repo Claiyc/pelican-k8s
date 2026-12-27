@@ -28,5 +28,9 @@
                 </x-slot>
             </x-filament::callout>
         @endforeach
+
+        @if ($serversError !== null)
+            <x-filament::callout color="danger" :icon="TablerIcon::AlertTriangle" :heading="trans('pelican-k8s::messages.node.servers_failed')" :description="$serversError" />
+        @endif
     @endif
 </div>

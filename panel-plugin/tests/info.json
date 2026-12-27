@@ -1,7 +1,7 @@
 {
   "api_version": 1,
   "version": "dev",
-  "capabilities": ["setup", "topology"],
+  "capabilities": ["setup", "problems", "topology"],
   "nodes": {"ready": 1, "total": 3},
   "default_class": {"name": "default", "found": true, "exposure_mode": "NodePort"},
   "address_source": "nodes",

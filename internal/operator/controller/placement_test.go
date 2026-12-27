@@ -514,7 +514,7 @@ func TestSharedIPMovesToTheOthersNode(t *testing.T) {
 	h.agent.mu.Unlock()
 	game := h.pod()
 	h.reconcile(1)
-	if got := h.condReason(v1alpha1.ConditionRecreatePending); got != reasonSharedIPNodeMismatch {
+	if got := h.condReason(v1alpha1.ConditionRecreatePending); got != v1alpha1.ReasonSharedIPNodeMismatch {
 		t.Fatalf("RecreatePending %s", got)
 	}
 	if !slices.Contains(h.agent.Calls(), "power:stop") {
@@ -535,7 +535,7 @@ func TestSharedIPMovesToTheOthersNode(t *testing.T) {
 	}
 	h.bind(h.createGamePod(), "node-b")
 	h.reconcile(1)
-	if h.condReason(v1alpha1.ConditionRecreatePending) == reasonSharedIPNodeMismatch {
+	if h.condReason(v1alpha1.ConditionRecreatePending) == v1alpha1.ReasonSharedIPNodeMismatch {
 		t.Fatal("the pod on the others' node stays")
 	}
 	if h.agentPod() != nil {
@@ -568,7 +568,7 @@ func TestSharedIPRecreatesAPodWithoutTheNamedPorts(t *testing.T) {
 	h.agent.state = v1alpha1.ProcessRunning
 	h.agent.mu.Unlock()
 	h.reconcile(1)
-	if got := h.condReason(v1alpha1.ConditionRecreatePending); got != reasonSharedIPPortsOutdated {
+	if got := h.condReason(v1alpha1.ConditionRecreatePending); got != v1alpha1.ReasonSharedIPPortsOutdated {
 		t.Fatalf("RecreatePending %s", got)
 	}
 	if !slices.Contains(h.agent.Calls(), "power:stop") {
@@ -690,7 +690,7 @@ func TestSharedIPMoveWinsOverAFailedResize(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.reconcile(1)
-	if got := h.condReason(v1alpha1.ConditionRecreatePending); got != reasonSharedIPNodeMismatch {
+	if got := h.condReason(v1alpha1.ConditionRecreatePending); got != v1alpha1.ReasonSharedIPNodeMismatch {
 		t.Fatalf("RecreatePending %s", got)
 	}
 	if !slices.Contains(h.agent.Calls(), "power:stop") {

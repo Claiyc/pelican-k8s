@@ -350,13 +350,17 @@ It needs Panel `v1.0.1` or a later 1.x, and works with any Panel deployment.
 
 | Where | What |
 |---|---|
+| Server → Console | Tells users why their server does not start or cannot be reached, for example because no node has room for it, its image cannot be pulled or its address does not work, and whether to wait or to ask an administrator |
 | Server → Backups | Tells users that the server's backups are stored temporarily, when they use the local adapter ([operations.md](operations.md#backups)) |
-| Admin → Nodes → a node → Kubernetes | The gateway's version, ready Kubernetes nodes, and what will fail because of the setup: local backups, a missing default class, node addresses offered for LoadBalancer allocations, user allocation ports outside the NodePort range, Panel mounts |
+| Admin → Servers | The servers with a problem, above the list |
+| Admin → Servers → a server → Kubernetes | Its problems with the cluster's message and what to do, the Kubernetes node it runs on and why, what its class makes of the limits, changes that wait for the next stop, Panel settings without effect, the last exit and volume snapshot, and the conditions |
+| Admin → Nodes → a node → Kubernetes | The gateway's version, ready Kubernetes nodes, and what will fail because of the setup: local backups, a missing default class, node addresses offered for LoadBalancer allocations, user allocation ports outside the NodePort range, Panel mounts. Also servers that are on the cluster but that the Panel does not list on this node, for those who may see the server list |
 | Admin → Nodes → a node → Topology | A 3D view of the Kubernetes nodes with the servers and agents on them ([below](#topology)) |
-| Admin → Plugins → Pelican K8s → Settings | Which nodes are pelican-k8s nodes; a switch for the backup warning |
-| Admin → Roles | The permission *Kubernetes → View*, which the node tabs need besides access to the node; *Topology* also needs *Server → View List*, since it names the servers. Root admins have it |
+| Admin → Plugins → Pelican K8s → Settings | Which nodes are pelican-k8s nodes; switches for the console banner and the backup warning |
+| Admin → Roles | The permission *Kubernetes → View*, which the tabs and the problem list need besides access to the node or server; *Topology* also needs *Server → View List*, since it names the servers. Root admins have it |
 
-Nodes that run Docker Wings look as they did before.
+Nodes that run Docker Wings, and their servers, look as they did before. A
+healthy server shows nothing on the console page or above the server list.
 
 ### Topology
 

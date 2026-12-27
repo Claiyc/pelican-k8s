@@ -26,14 +26,22 @@ class PelicanK8sPlugin implements HasPluginSettings, Plugin
         return 'pelican-k8s';
     }
 
-    // Everything is registered through the Panel's page hooks, in the service provider.
-    public function register(Panel $panel): void {}
+    public function register(Panel $panel): void
+    {
+        // Everything is registered through the Panel's page hooks, in the service provider.
+    }
 
-    public function boot(Panel $panel): void {}
+    public function boot(Panel $panel): void
+    {
+        // Nothing to do, see register().
+    }
 
     public function getSettingsFormData(): array
     {
-        return ['backup_warning' => (bool) config('pelican-k8s.backup_warning')];
+        return [
+            'status_banner' => (bool) config('pelican-k8s.status_banner'),
+            'backup_warning' => (bool) config('pelican-k8s.backup_warning'),
+        ];
     }
 
     public function getSettingsForm(): array
@@ -54,6 +62,9 @@ class PelicanK8sPlugin implements HasPluginSettings, Plugin
                     ->inlineLabel()
                     ->state(self::describe($states[$node->id])))->all())
                 ->visible($nodes->isNotEmpty()),
+            Toggle::make('status_banner')
+                ->label(trans('pelican-k8s::messages.settings.status_banner'))
+                ->helperText(trans('pelican-k8s::messages.settings.status_banner_help')),
             Toggle::make('backup_warning')
                 ->label(trans('pelican-k8s::messages.settings.backup_warning'))
                 ->helperText(trans('pelican-k8s::messages.settings.backup_warning_help')),
@@ -64,7 +75,10 @@ class PelicanK8sPlugin implements HasPluginSettings, Plugin
     {
         // The Panel swallows what this method throws, so a failure has to be reported here.
         try {
-            $this->writeToEnvironment(['PELICAN_K8S_BACKUP_WARNING' => $data['backup_warning'] ? 'true' : 'false']);
+            $this->writeToEnvironment([
+                'PELICAN_K8S_STATUS_BANNER' => $data['status_banner'] ? 'true' : 'false',
+                'PELICAN_K8S_BACKUP_WARNING' => $data['backup_warning'] ? 'true' : 'false',
+            ]);
         } catch (Throwable $exception) {
             Notification::make()
                 ->title(trans('pelican-k8s::messages.settings.not_saved'))

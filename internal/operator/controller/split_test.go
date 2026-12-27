@@ -168,7 +168,7 @@ func TestSplitExposureNeedsTheSameAddress(t *testing.T) {
 	h.assign(names.ExposureServiceUDP(uuid), "192.0.2.11")
 	h.reconcile(1)
 	c := meta.FindStatusCondition(h.gs().Status.Conditions, v1alpha1.ConditionExposureReady)
-	if c == nil || c.Status != "False" || c.Reason != reasonAddressMismatch {
+	if c == nil || c.Status != "False" || c.Reason != v1alpha1.ReasonAddressMismatch {
 		t.Fatalf("ExposureReady %+v", c)
 	}
 	if eps := h.gs().Status.Endpoints; len(eps) != 0 {

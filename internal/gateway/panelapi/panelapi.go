@@ -79,6 +79,8 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("GET /api/system/ips", auth(h.systemIPs))
 	mux.HandleFunc("GET /api/system/utilization", auth(h.utilization))
 	mux.HandleFunc("GET "+extensionPrefix+"/info", auth(h.extensionInfo))
+	mux.HandleFunc("GET "+extensionPrefix+"/servers", auth(h.extensionServers))
+	mux.HandleFunc("GET "+extensionPrefix+"/servers/{uuid}", auth(h.extensionServer))
 	mux.HandleFunc("GET "+extensionPrefix+"/topology", auth(h.extensionTopology))
 	mux.HandleFunc("GET /api/servers", auth(h.listServers))
 	mux.HandleFunc("POST /api/servers", auth(h.createServer))
