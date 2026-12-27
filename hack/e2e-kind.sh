@@ -109,8 +109,8 @@ kubectl -n pelican rollout status deploy/pelican-panel --timeout=5m
 until kubectl -n pelican exec deploy/pelican-panel -- curl -sf -o /dev/null http://localhost/up; do sleep 5; done
 ADMIN_PW=contract-$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')
 panel p:user:make --admin=1 --email=contract@example.com --username=admin --password="$ADMIN_PW" --no-interaction >/dev/null
-kubectl -n pelican exec -i deploy/pelican-panel -- sh -c 'cat > /tmp/egg.yaml' < "$EGG_FILE"
-tinker '$s = app(App\Services\Eggs\Sharing\EggImporterService::class); $e = $s->fromContent(file_get_contents("/tmp/egg.yaml")); echo "egg ", $e->id, " ", $e->name, PHP_EOL;'
+# In the statement itself: `kubectl exec -i` can hand the pod an empty stdin.
+tinker '$s = app(App\Services\Eggs\Sharing\EggImporterService::class); $e = $s->fromContent(base64_decode("'"$(base64 < "$EGG_FILE" | tr -d '\n')"'")); echo "egg ", $e->id, " ", $e->name, PHP_EOL;'
 NODE_IP=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
 panel p:node:make --name=k8s --description=contract --fqdn="$GW_FQDN" --public=1 --scheme=http --proxy=0 --maintenance=0 \
   --maxMemory=16384 --overallocateMemory=0 --maxDisk=100000 --overallocateDisk=0 --maxCpu=800 --overallocateCpu=0 --uploadSize=100 \
