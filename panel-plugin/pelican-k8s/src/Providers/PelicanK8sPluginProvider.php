@@ -21,7 +21,9 @@ use Claiyc\PelicanK8s\Filament\Widgets\ServerProblems;
 use Claiyc\PelicanK8s\Filament\Widgets\StatusBanner;
 use Claiyc\PelicanK8s\Livewire\NodeSetup;
 use Claiyc\PelicanK8s\Livewire\ServerDetails;
+use Claiyc\PelicanK8s\Livewire\Topology;
 use Claiyc\PelicanK8s\Services\Gateway;
+use Claiyc\PelicanK8s\Services\TopologyViewer;
 use Closure;
 use Filament\Schemas\Components\Livewire as LivewireComponent;
 use Filament\Schemas\Components\Tabs\Tab;
@@ -39,8 +41,8 @@ class PelicanK8sPluginProvider extends ServiceProvider
         Role::registerCustomPermissions(['kubernetes' => ['view']]);
         Role::registerCustomModelIcon('kubernetes', TablerIcon::SteeringWheel);
 
-        EditNode::registerCustomTabs(TabPosition::After, $this->nodeTab());
-        ViewNode::registerCustomTabs(TabPosition::After, $this->nodeTab());
+        EditNode::registerCustomTabs(TabPosition::After, $this->nodeTab(), $this->topologyTab());
+        ViewNode::registerCustomTabs(TabPosition::After, $this->nodeTab(), $this->topologyTab());
         EditServer::registerCustomTabs(TabPosition::After, $this->serverTab());
         ViewServer::registerCustomTabs(TabPosition::After, $this->serverTab());
         ListServers::registerCustomHeaderWidgets(HeaderWidgetPosition::Before, ServerProblems::class);
@@ -54,13 +56,21 @@ class PelicanK8sPluginProvider extends ServiceProvider
         Livewire::component('pelican-k8s.server-details', ServerDetails::class);
         Livewire::component('pelican-k8s.server-problems', ServerProblems::class);
         Livewire::component('pelican-k8s.status-banner', StatusBanner::class);
+        Livewire::component('pelican-k8s.topology', Topology::class);
         Livewire::component('pelican-k8s.local-backup-warning', LocalBackupWarning::class);
+        TopologyViewer::registerRoute();
     }
 
     private function nodeTab(): Tab
     {
         return $this->tab(NodeSetup::class, 'pelican-k8s-node-setup')
             ->visible(fn (Node $record) => $this->shows($record, fn () => NodeSetup::canBeSeenFor($record)));
+    }
+
+    private function topologyTab(): Tab
+    {
+        return $this->tab(Topology::class, 'pelican-k8s-topology', 'kubernetes-topology', 'topology.tab', TablerIcon::TopologyStar3)
+            ->visible(fn (Node $record) => $this->shows($record, fn () => Topology::canBeSeenFor($record) && app(Gateway::class)->has($record, 'topology')));
     }
 
     private function serverTab(): Tab
@@ -70,11 +80,11 @@ class PelicanK8sPluginProvider extends ServiceProvider
     }
 
     /** @param class-string<Component> $component */
-    private function tab(string $component, string $key): Tab
+    private function tab(string $component, string $key, string $name = 'kubernetes', string $label = 'tab', TablerIcon $icon = TablerIcon::SteeringWheel): Tab
     {
-        return Tab::make('kubernetes')
-            ->label(fn () => trans('pelican-k8s::messages.tab'))
-            ->icon(TablerIcon::SteeringWheel)
+        return Tab::make($name)
+            ->label(fn () => trans("pelican-k8s::messages.$label"))
+            ->icon($icon)
             ->schema([
                 LivewireComponent::make($component, fn (Node|Server $record) => [$record instanceof Node ? 'node' : 'server' => $record])
                     ->key($key)

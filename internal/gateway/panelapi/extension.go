@@ -23,7 +23,7 @@ const (
 
 // extensionCapabilities names what this gateway can answer. The plugin hides
 // what it does not find here, so a plugin newer than its gateway keeps working.
-var extensionCapabilities = []string{"setup", "problems"}
+var extensionCapabilities = []string{"setup", "problems", "topology"}
 
 // Where /api/system/ips takes its addresses from.
 const (

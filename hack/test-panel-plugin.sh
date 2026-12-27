@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Packages the Panel plugin, installs it in the Pelican Panel image and renders
 # every page it touches (panel-plugin/tests/check.php), also with the gateway
-# down. Needs Docker, jq and zip.
+# down. Needs Docker, npm, jq and zip.
 #
 #   hack/test-panel-plugin.sh                                     # the Panel charts/pelican-panel deploys
 #   PANEL_IMAGE=ghcr.io/pelican/panel:latest hack/test-panel-plugin.sh
@@ -14,6 +14,7 @@ trap 'rm -rf "$WORKDIR"' EXIT
 chmod 755 "$WORKDIR"
 
 hack/package-panel-plugin.sh 0.0.0-test "$WORKDIR"
+npm --prefix panel-plugin/topology-viewer test --silent
 echo "Panel: $PANEL_IMAGE"
 
 docker run --rm -i --entrypoint sh \

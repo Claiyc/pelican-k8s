@@ -8,6 +8,8 @@
 #   pelican-k8s-panel-plugin-X.Y.Z.zip.sha256    its checksum, for sha256sum -c
 #   panel-plugin-update.json                     the feed behind plugin.json's update_url
 #
+# It bundles the 3D view (panel-plugin/topology-viewer) first. Needs npm, jq and zip.
+#
 # X.Y.Z has no leading "v": the Panel compares it with version_compare.
 set -euo pipefail
 
@@ -21,8 +23,13 @@ NAME=pelican-k8s-panel-plugin-$VERSION.zip
 WORKDIR=$(mktemp -d)
 trap 'rm -rf "$WORKDIR"' EXIT
 
+# Without install scripts: the packages need none, and this runs in the release job.
+npm --prefix panel-plugin/topology-viewer ci --ignore-scripts --no-audit --no-fund --loglevel=error >&2
+npm --prefix panel-plugin/topology-viewer run --silent build -- --log-level=warning >&2
+
 cp -R panel-plugin/pelican-k8s "$WORKDIR/"
 cp LICENSE "$WORKDIR/pelican-k8s/"
+cp panel-plugin/topology-viewer/node_modules/three/LICENSE "$WORKDIR/pelican-k8s/LICENSE.three.js"
 jq --arg v "$VERSION" '.version = $v' panel-plugin/pelican-k8s/plugin.json > "$WORKDIR/pelican-k8s/plugin.json"
 
 rm -f "$OUT/$NAME"

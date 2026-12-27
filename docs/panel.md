@@ -355,11 +355,29 @@ It needs Panel `v1.0.1` or a later 1.x, and works with any Panel deployment.
 | Admin → Servers | The servers with a problem, above the list |
 | Admin → Servers → a server → Kubernetes | Its problems with the cluster's message and what to do, the Kubernetes node it runs on and why, what its class makes of the limits, changes that wait for the next stop, Panel settings without effect, the last exit and volume snapshot, and the conditions |
 | Admin → Nodes → a node → Kubernetes | The gateway's version, ready Kubernetes nodes, and what will fail because of the setup: local backups, a missing default class, node addresses offered for LoadBalancer allocations, user allocation ports outside the NodePort range, Panel mounts. Also servers that are on the cluster but no longer in the Panel |
+| Admin → Nodes → a node → Topology | A 3D view of the Kubernetes nodes with the servers and agents on them ([below](#topology)) |
 | Admin → Plugins → Pelican K8s → Settings | Which nodes are pelican-k8s nodes; switches for the console banner and the backup warning |
-| Admin → Roles | The permission *Kubernetes → View*, which the tabs and the problem list need besides access to the node or server. Root admins have it |
+| Admin → Roles | The permission *Kubernetes → View*, which the tabs and the problem list need besides access to the node or server; *Topology* also needs *Server → View List*, since it names the servers. Root admins have it |
 
 Nodes that run Docker Wings, and their servers, look as they did before. A
 healthy server shows nothing on the console page or above the server list.
+
+### Topology
+
+Each platform is a Kubernetes node. A block is a game pod, as high as the memory
+it reserves compared with the largest server; a small cylinder is an agent pod,
+which also runs while its server is off. A line joins the two when they run on
+different nodes. Pods that no node has room for stand on a platform of their
+own, *Waiting for a node*. A yellow edge marks a cordoned node, a red one a node
+that is not ready.
+
+Drag to turn the view, right-drag to move it, and hold Ctrl (⌘ on a Mac) with the
+mouse wheel to zoom. Click a node or a server for its details, and for a server
+also why it does not run and a link to its page. The view refreshes every 10
+seconds, and a server that starts on another node moves there.
+
+It shows only the pods of pelican-k8s, so the memory it adds up is not all that
+is in use on a node. Without WebGL, *Show as a list* has the same content.
 
 ### Install
 

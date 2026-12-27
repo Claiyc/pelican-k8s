@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 * An optional Panel plugin, attached to each release (docs/panel.md, section 9). It only displays. Users read on the console page why their server does not start or cannot be reached, and on the Backups page that local backups can disappear. Admins see the servers with a problem above the server list, the details of a server on its Kubernetes tab, and on a node's page what will fail because of the setup and which servers the Panel no longer has.
+* The plugin's *Topology* tab on a node's page: an interactive 3D view of which Kubernetes node each server and its agent run on, refreshed every 10 seconds, from the gateway's new `GET /api/pelican-k8s/v1/topology`.
 * The gateway answers `GET /api/pelican-k8s/v1/info`, `/servers` and `/servers/{uuid}` for the plugin; `gateway.nodePortRange` tells it about a changed `--service-node-port-range`.
 
 ### Changed

@@ -9,8 +9,8 @@
  *   php check.php list                   the scenario names
  *   php check.php <scenario>
  *
- * The gateway is Laravel's HTTP fake, answering with info.json, servers.json and server.json, which
- * the gateway's own tests compare with what the gateway sends.
+ * The gateway is Laravel's HTTP fake, answering with info.json, servers.json, server.json and
+ * topology.json, which the gateway's own tests compare with what the gateway sends.
  */
 
 use App\Enums\PluginStatus;
@@ -30,9 +30,11 @@ use Claiyc\PelicanK8s\Filament\Widgets\ServerProblems;
 use Claiyc\PelicanK8s\Filament\Widgets\StatusBanner;
 use Claiyc\PelicanK8s\Livewire\NodeSetup;
 use Claiyc\PelicanK8s\Livewire\ServerDetails;
+use Claiyc\PelicanK8s\Livewire\Topology;
 use Claiyc\PelicanK8s\PelicanK8sPlugin;
 use Claiyc\PelicanK8s\Services\Backups;
 use Claiyc\PelicanK8s\Services\Gateway;
+use Claiyc\PelicanK8s\Services\TopologyViewer;
 use Filament\Facades\Filament;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Client\ConnectionException;
@@ -141,6 +143,25 @@ function page(string $path, User $user): string
     return $response->getContent();
 }
 
+/** Info as usual; /topology answers with an array, an HTTP status, or null for no answer. */
+function gatewayWithTopology(array|int|null $topology): void
+{
+    Http::fake(fn ($request) => match (true) {
+        str_ends_with($request->url(), '/api/pelican-k8s/v1/info') => Http::response(fixture('info.json')),
+        $topology === null || !str_ends_with($request->url(), '/api/pelican-k8s/v1/topology') => throw new ConnectionException('connection refused'),
+        is_int($topology) => Http::response(['error' => 'x'], $topology),
+        default => Http::response($topology),
+    });
+}
+
+/** What the lazy component of the topology tab loads. */
+function topologyTab(User $user, Node $node): string
+{
+    auth()->guard('web')->setUser($user);
+
+    return Livewire::mount(Topology::class, ['node' => $node]);
+}
+
 /** What the lazy component of the node tab loads. */
 function nodeTab(User $user, Node $node): string
 {
@@ -174,6 +195,13 @@ function problemList(User $user): string
     return Livewire::mount(ServerProblems::class, ['loaded' => true]);
 }
 
+function allowSupport(string ...$permissions): void
+{
+    foreach ($permissions as $permission) {
+        Role::where('name', 'Support')->firstOrFail()->givePermissionTo(Permission::findOrCreate($permission, 'web'));
+    }
+}
+
 function prepare(string $zip): void
 {
     Artisan::call('migrate', ['--force' => true, '--seed' => true]);
@@ -182,7 +210,7 @@ function prepare(string $zip): void
     $admin->syncRoles(Role::getRootAdmin());
     $support = User::create(['username' => 'support', 'email' => 'support@example.com', 'password' => Str::random(32)]);
     $role = Role::create(['name' => 'Support', 'guard_name' => 'web']);
-    foreach (['viewList node', 'view node', 'viewList server', 'view server'] as $permission) {
+    foreach (['viewList node', 'view node'] as $permission) {
         $role->givePermissionTo(Permission::findOrCreate($permission, 'web'));
     }
     $support->assignRole($role);
@@ -301,8 +329,9 @@ $scenarios = [
     },
     'the server tab needs the View Kubernetes permission' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
         gateway([]);
+        allowSupport('viewList server', 'view server');
         hasNot(page("/admin/servers/$server->id", $support), 'pelican-k8s.server-details', 'the server page');
-        Role::where('name', 'Support')->firstOrFail()->givePermissionTo(Permission::findOrCreate('view kubernetes', 'web'));
+        allowSupport('view kubernetes');
         check(ServerDetails::canBeSeenFor($server), 'access with the permission');
     },
     'the server list shows servers with problems' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
@@ -318,6 +347,7 @@ $scenarios = [
     },
     'the server list needs the View Kubernetes permission for problems' => function (User $admin, User $support) {
         gateway([]);
+        allowSupport('viewList server', 'view server');
         hasNot(page('/admin/servers', $support), 'pelican-k8s.server-problems', 'the server list');
     },
     'the server list looks as before while a gateway is down' => function (User $admin, User $support, User $owner, Node $node) {
@@ -366,6 +396,57 @@ $scenarios = [
     'the console page of a Wings node has no banner' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
         gateway(404);
         hasNot(page("/server/$server->uuid_short/console", $owner), 'pelican-k8s.status-banner', 'the console page');
+    },
+    'the topology tab shows where the servers run' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
+        $topology = fixture('topology.json');
+        $topology['servers'][0]['uuid'] = $server->uuid;
+        $topology['servers'][1]['name'] = '<script>alert(1)</script>';
+        gatewayWithTopology($topology);
+        foreach (["/admin/nodes/$node->id", "/admin/nodes/$node->id/edit"] as $path) {
+            check(str_contains(page($path, $admin), 'pelican-k8s.topology'), "the topology tab on $path");
+        }
+        $html = topologyTab($admin, $node);
+        check(preg_match('/data-topology="([^"]+)"/', $html, $match) === 1, 'the data for the 3D view');
+        $data = collect(json_decode(html_entity_decode($match[1], ENT_QUOTES), true, flags: JSON_THROW_ON_ERROR)['servers'])->keyBy('uuid');
+        check($data[$server->uuid]['name'] === 'game' && $data[$server->uuid]['known'], "the Panel's name of a server");
+        check(str_ends_with($data[$server->uuid]['url'], "/admin/servers/$server->id/edit"), "a link to the server, got {$data[$server->uuid]['url']}");
+        check(!$data['33333333-3333-4333-8333-333333333333']['known'] && $data['33333333-3333-4333-8333-333333333333']['url'] === null, 'a server the Panel does not list');
+        has($html, '0/3 nodes are available', 'the list');
+        has($html, 'This server is not in the Panel.', 'the list');
+        check(!str_contains($html, '<script>alert'), 'names to be escaped');
+        check(str_contains($html, basename(TopologyViewer::url())), 'the address of the 3D view');
+    },
+    'the 3D view is served with its type and can be cached' => function () {
+        $response = app(Kernel::class)->handle(Request::create(config('app.url') . TopologyViewer::url()));
+        check($response->getStatusCode() === 200, "status 200, got {$response->getStatusCode()}");
+        check(str_starts_with($response->headers->get('Content-Type'), 'text/javascript'), 'a script');
+        check(str_contains($response->headers->get('Cache-Control'), 'immutable'), 'a cacheable answer');
+        check($response->getFile()->getSize() > 100_000, 'the bundled viewer');
+    },
+    'the topology tab says when the gateway is down' => function (User $admin, User $support, User $owner, Node $node) {
+        gatewayWithTopology(null);
+        $html = topologyTab($admin, $node);
+        has($html, 'The pelican-k8s gateway did not answer', 'the tab');
+        has($html, 'connection refused', 'the tab');
+        check(str_contains($html, 'data-topology=""'), 'no data for the 3D view');
+    },
+    'the topology tab reports an error of the gateway' => function (User $admin, User $support, User $owner, Node $node) {
+        gatewayWithTopology(500);
+        has(topologyTab($admin, $node), 'HTTP 500', 'the tab');
+    },
+    'a gateway without the topology has no tab for it' => function (User $admin, User $support, User $owner, Node $node) {
+        Http::fake(fn () => Http::response(array_replace(fixture('info.json'), ['capabilities' => ['setup']])));
+        $html = page("/admin/nodes/$node->id", $admin);
+        check(str_contains($html, 'pelican-k8s.node-setup') && !str_contains($html, 'pelican-k8s.topology'), 'only the Kubernetes tab');
+    },
+    'the topology tab needs access to the server list' => function (User $admin, User $support, User $owner, Node $node) {
+        gatewayWithTopology(fixture('topology.json'));
+        $role = Role::where('name', 'Support')->firstOrFail();
+        $role->givePermissionTo(Permission::findOrCreate('view kubernetes', 'web'));
+        $html = page("/admin/nodes/$node->id", $support);
+        check(str_contains($html, 'pelican-k8s.node-setup') && !str_contains($html, 'pelican-k8s.topology'), 'only the Kubernetes tab');
+        $role->givePermissionTo(Permission::findOrCreate('viewList server', 'web'));
+        check(Topology::canBeSeenFor($node), 'access with the permission');
     },
     'users are warned about local backups' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
         gateway([]);
@@ -426,7 +507,7 @@ $scenarios = [
     'the tab needs the View Kubernetes permission' => function (User $admin, User $support, User $owner, Node $node) {
         gateway([]);
         hasNot(page("/admin/nodes/$node->id", $support), 'pelican-k8s.node-setup', 'the node page');
-        Role::where('name', 'Support')->firstOrFail()->givePermissionTo(Permission::findOrCreate('view kubernetes', 'web'));
+        allowSupport('view kubernetes');
         check(NodeSetup::canBeSeenFor($node), 'access with the permission');
     },
     'the role editor offers the permission' => function (User $admin) {

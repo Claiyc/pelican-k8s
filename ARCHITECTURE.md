@@ -213,6 +213,7 @@ not intercept is forwarded to the agent unchanged. Every `/api/servers/:s*` rout
 | `DELETE /api/system/docker/image/prune` | `{"ImagesDeleted": null, "SpaceReclaimed": 0}` |
 | `GET /api/system/ips` | The first non-empty source: `gateway.externalIPs`, the default class's `exposure.externalIPs`, MetalLB `IPAddressPool` addresses (`gateway.metallb.discoverPools`; at most `maxAddresses`, cached for a minute), the nodes' external and internal addresses |
 | `GET /api/pelican-k8s/v1/info` | The extension API for the Panel plugin (§5.10) |
+| `GET /api/pelican-k8s/v1/topology` | The same: nodes, agent pods and game pods (§5.10) |
 | `GET /api/system/utilization` | Totals are the summed node allocatable memory and ephemeral storage; usage is the sum of the servers' `status.usage` |
 | `GET /api/servers` | List from CRs plus the state cache, polling at most 16 agents at a time for at most 3 s (§5.8) |
 | `POST /api/servers` | Server create flow (§8.1); spec only. For an existing CR: sync plus a new install generation (not a reinstall) |
@@ -335,7 +336,7 @@ the `token_id.token`, maps it to a server, and answers as a Panel that owns exac
 | Agent call | Gateway behaviour |
 |---|---|
 | `GET /servers?page=` | One-item list: `{settings, process_configuration}` assembled from `spec.panel` and the `gs-<uuid>-env` Secret (§9.4); `build.memory_limit: 0` becomes the class `unlimitedMemoryMiB` and the default allocation IP becomes `0.0.0.0` |
-| `GET /servers/{uuid}` | Same object; `404` for any other UUID |
+| `GET /servers/{uuid}` (`problems`) | Same object; `404` for any other UUID |
 | `POST /servers/reset` | `204`, dropped (the gateway sends the node reset itself, §8.9) |
 | `POST /servers/{uuid}/container/status` | Write `status.process.state` (the agent's state on a fresh poll, below); set `spec.power.desired=Stopped` (and `kill: false`) when `previous_state` is `stopping` and `new_state` is `offline`, unless the game pod or the agent pod is terminating, the operator issued a `restart` in the last 10 minutes or a `stop` while `desired` is `Running` (a shared-address move, §9.3), or the operator has not yet observed `spec.power.generation` (§8.3); refresh `status.usage`; forward to the Panel |
 | `GET /servers/{uuid}/install` | Install script of `spec.install.generation` from ConfigMap `gs-<uuid>-install-<gen>`, with `spec.install.image` and `entrypoint`; `404` if the ConfigMap is missing |
@@ -414,8 +415,9 @@ the gateway's caches, and needs no cluster permission beyond what the gateway ha
 | Route | Answer |
 |---|---|
 | `GET /info` | `api_version` (the major version in the path), `version` of the gateway, `capabilities` (what this gateway can answer), `nodes` (`ready`, `total`), `default_class` (`name`, `found`, `exposure_mode`), `address_source` (which source `/api/system/ips` uses: `gateway`, `class`, `metallb` or `nodes`), `node_port_range` (`gateway.nodePortRange`) |
-| `GET /servers` | `servers`: only those with a problem or marked `Orphaned`, each with `uuid`, `name`, its most severe `problem` or `null`, and `orphaned` |
-| `GET /servers/{uuid}` | `404` without a `GameServer`. Otherwise `class`, `phase`, `node` (of the game pod), `problems`, `binding` (what ties the server to a node: a shared LoadBalancer address, or an address of the nodes), `resources` (limits, requests and volume size the class makes of the Panel's limits), `pending` (applies once the server stops), `disk_shrink_refused`, `last_exit`, `last_snapshot`, `snapshot_schedule`, `conditions` |
+| `GET /servers` (capability `problems`) | `servers`: only those with a problem or marked `Orphaned`, each with `uuid`, `name`, its most severe `problem` or `null`, and `orphaned` |
+| `GET /servers/{uuid}` (`problems`) | `404` without a `GameServer`. Otherwise `class`, `phase`, `node` (of the game pod), `problems`, `binding` (what ties the server to a node: a shared LoadBalancer address, or an address of the nodes), `resources` (limits, requests and volume size the class makes of the Panel's limits), `pending` (applies once the server stops), `disk_shrink_refused`, `last_exit`, `last_snapshot`, `snapshot_schedule`, `conditions` |
+| `GET /topology` (capability `topology`) | `nodes` (`name`, `ready`, `schedulable`: false when cordoned, `memory_bytes`: allocatable) and `servers` (`uuid`, `name`, `state`, and for `agent` and `game` the pod, `null` without one: `node`, empty until it is scheduled, `memory_bytes`: the requests of its containers, and `ready`, `reason`, `message` of the `GameServer`'s `AgentReady` or `GamePodReady` condition). Pods of other workloads are not in it |
 
 A `problem` has a `code`, a `severity`, the time `since` when, and the cluster's own `message`. The plugin
 has the texts for the codes. The gateway derives them from the conditions of §7.2:
@@ -438,9 +440,9 @@ has the texts for the codes. The gateway derives them from the conditions of §7
 the condition is `False` from the moment a server stops. A suspended server has no problems. Every other
 condition is no problem either: after a chart upgrade, for one, each running server has `RecreatePending`.
 
-The plugin recognises a pelican-k8s node by this route: Wings answers `404`. It asks a node for it at
-most every five minutes, waits at most 3 s, and keeps the last answer when the gateway is down. It hides what
-`capabilities` does not list (`setup`: `/info`; `problems`: `/servers`), and uses an answer about servers for 10 s. The browser never
+The plugin recognises a pelican-k8s node by `GET /info`: Wings answers `404`. It asks a node at most every
+five minutes and keeps the last answer when the gateway is down. The other routes it asks only while a page
+shows their content, at most every ten seconds. It waits at most 3 s for any of them. The browser never
 calls the extension API: the Panel's server does, and the plugin checks the Panel user's permissions
 before it shows anything. The plugin holds no state a server needs, so every feature of pelican-k8s works without it.
 

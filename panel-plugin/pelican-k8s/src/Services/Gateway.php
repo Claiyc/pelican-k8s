@@ -65,11 +65,11 @@ class Gateway
 
     /**
      * Whether the gateway can answer what a feature of the plugin needs. A gateway older than
-     * the plugin lacks some. Goes by the last answer of the node and does not ask it.
+     * the plugin lacks some. Goes by the last answer of a node that is known.
      */
     public function has(Node $node, string $capability): bool
     {
-        return in_array($capability, $this->remembered($node)['info']['capabilities'] ?? [], true);
+        return $this->isPelicanK8s($node) && in_array($capability, $this->remembered($node)['info']['capabilities'] ?? [], true);
     }
 
     /**
