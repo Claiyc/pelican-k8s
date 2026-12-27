@@ -1,70 +1,55 @@
 # Pelican K8s
 
-Pelican Panel plugin for [pelican-k8s](https://github.com/Claiyc/pelican-k8s),
-a Kubernetes-native backend that replaces Wings. It displays the Kubernetes
-status of game servers and nodes in the Panel: `GameServer` conditions,
-scheduling, resource requests, configuration errors and cluster topology.
+Shows in the Panel what only the Kubernetes cluster behind a
+[pelican-k8s](https://github.com/Claiyc/pelican-k8s) node knows: why a server
+does not start, which Kubernetes node it runs on, and what in the setup will
+fail. It is display only and changes neither the cluster nor any Panel data.
 
-The plugin is read-only. It modifies neither cluster resources nor Panel data.
-It has no effect on nodes that run Docker Wings.
+**This plugin is only useful with pelican-k8s**, a Kubernetes-native replacement
+for Wings. For nodes that run Docker Wings, and their servers, it shows
+nothing.
 
-![Topology tab: Kubernetes nodes with their game pods and agent pods](https://raw.githubusercontent.com/Claiyc/pelican-k8s/master/docs/images/panel-topology-dark.webp)
+![The Topology tab: Kubernetes nodes as platforms with the servers and agents on them](https://raw.githubusercontent.com/Claiyc/pelican-k8s/master/docs/images/panel-topology-dark.webp)
 
-## Features
+## What it shows
 
-| Location | Function |
+| Where | What |
 |---|---|
-| Server → Console | Status banner with the cause of a failed start or an unreachable address |
-| Server → Backups | Warning for backups on non-persistent local storage |
-| Admin → Servers | List of servers with active problems |
-| Admin → Servers → *server* → Kubernetes | Problems, scheduling, resource requests and limits, pending changes, last exit, last volume snapshot, `GameServer` conditions |
-| Admin → Nodes → *node* → Kubernetes | Gateway version, node readiness, configuration checks, orphaned `GameServer` resources |
-| Admin → Nodes → *node* → Topology | Interactive 3D view of nodes, game pods and agent pods |
+| Server → Console | Why the server does not start or cannot be reached, and whether to wait or to ask an administrator |
+| Server → Backups | That backups are stored temporarily, when they use the local adapter |
+| Admin → Servers | The servers with a problem, above the list |
+| Admin → Servers → a server → Kubernetes | Problems, Kubernetes node, resources, pending changes, last exit, volume snapshot and conditions |
+| Admin → Nodes → a node → Kubernetes | Gateway version, ready Kubernetes nodes, and problems of the setup |
+| Admin → Nodes → a node → Topology | An interactive 3D view of the Kubernetes nodes with the servers and agents on them |
+
+The tabs and the problem list need the role permission *Kubernetes → View*.
 
 ## Requirements
 
-- Pelican Panel `^1.0.1`
-- At least one node running pelican-k8s, with a gateway version equal to or
-  newer than the plugin version
+- Pelican Panel `1.0.1` or a later 1.x
+- A node that runs pelican-k8s. Upgrade its gateway before the plugin: an older
+  gateway may not know what the plugin asks for.
 
-## Permissions
+## Remote calls
 
-| Permission | Scope |
-|---|---|
-| *Kubernetes → View* | Kubernetes and Topology tabs, list of servers with problems |
-| *Server → View List* | Additionally required for the Topology tab |
-
-Access to the respective node or server is required in addition. Root
-administrators have all permissions.
-
-## Configuration
-
-Admin → Plugins → Pelican K8s → Settings:
-
-| Setting | Environment variable | Default |
-|---|---|---|
-| Server status banner | `PELICAN_K8S_STATUS_BANNER` | `true` |
-| Local backup warning | `PELICAN_K8S_BACKUP_WARNING` | `true` |
-
-## Network access
-
-The plugin sends HTTP `GET` requests to `/api/pelican-k8s/v1/*` on the nodes
-configured in the Panel, authenticated with the daemon token of the respective
-node. It connects to no other host and collects no telemetry.
+The plugin sends requests to the nodes configured in your Panel and to nothing
+else. It reads `/api/pelican-k8s/v1/*` at each node's own address, with that
+node's daemon token, the way the Panel itself calls Wings. A node that runs
+Docker Wings answers `404`, and the plugin shows nothing for it. There is no
+telemetry.
 
 ## Source code
 
-- Plugin: [`panel-plugin/pelican-k8s`](https://github.com/Claiyc/pelican-k8s/tree/master/panel-plugin/pelican-k8s)
-- 3D view: [`panel-plugin/topology-viewer`](https://github.com/Claiyc/pelican-k8s/tree/master/panel-plugin/topology-viewer),
-  bundled with [three.js](https://threejs.org) by esbuild into
-  `resources/dist/topology.js`, not minified
+The plugin is developed in
+[`panel-plugin/`](https://github.com/Claiyc/pelican-k8s/tree/master/panel-plugin)
+of the pelican-k8s repository. `resources/dist/topology.js` is the 3D view,
+bundled with [three.js](https://threejs.org) by esbuild and not minified; its
+source is in
+[`panel-plugin/topology-viewer`](https://github.com/Claiyc/pelican-k8s/tree/master/panel-plugin/topology-viewer).
 
-## Support
+## Help
 
 - [Documentation](https://github.com/Claiyc/pelican-k8s/blob/master/docs/panel.md#9-the-pelican-k8s-plugin-optional)
-- [Issue tracker](https://github.com/Claiyc/pelican-k8s/issues)
+- [Issues](https://github.com/Claiyc/pelican-k8s/issues)
 
-## License
-
-Apache License 2.0. The bundled three.js is licensed under the MIT License
-(`LICENSE.three.js`).
+License: Apache 2.0. three.js is MIT licensed (`LICENSE.three.js`).
