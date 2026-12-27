@@ -794,7 +794,7 @@ status:
     - type: VolumeReady          # PVC bound
     - type: ExposureReady        # Service has its address (reasons include HostPort, NoAllocation, Pending, PortOutOfRange, AllocationIPNotOnNode)
     - type: AgentReady           # agent container started and ready; False (Error) with the error as message when a reconcile step fails
-    - type: GamePodReady         # game pod scheduled and its shim attached to the agent; False (NotRequested) while the server is off, otherwise NoPod, Unschedulable, WaitingForVolume, AgentNotReady, Starting, ShimNotAttached or Terminating
+    - type: GamePodReady         # game pod scheduled and its shim attached to the agent; False (NotRequested) while the server is off, otherwise NoPod, Unschedulable, WaitingForVolume, AgentNotReady, ImagePullFailed, Starting, ShimNotAttached or Terminating
     - type: AgentRelocating      # True while the agent pod moves to the game pod's node: WaitingForWork, Relocating; False: SameNode, NoGamePod (§7.7)
     - type: InstallPrepared      # agent holds the install lock for spec.install.generation
     - type: Installed            # True once a generation finished; reason Succeeded or Failed
@@ -1106,7 +1106,7 @@ agents never open the volume at once.
 | Game container terminated (`lastState.terminated`) | `POST /internal/v1/exit-state` with the exit code and `OOMKilled` (§6.4) |
 | Agent pod rendered for the other `tls.enabled` setting | Replace both pods without asking the agent (§12.6) |
 | No game pod and `status.process.state` not `offline` | Write `offline`: the gateway records what the agent posts, and an agent that started without a game pod posts nothing |
-| `GamePodReady` moves to `NoPod`, `Unschedulable`, `WaitingForVolume` or `Starting` during a start | `POST /internal/v1/notice` with what the start waits for, once per step. Until the shim runs the process the agent reports `offline` and has nothing to print |
+| `GamePodReady` moves to `NoPod`, `Unschedulable`, `WaitingForVolume`, `ImagePullFailed` or `Starting` during a start | `POST /internal/v1/notice` with what the start waits for, once per step. Until the shim runs the process the agent reports `offline` and has nothing to print |
 | A pod `Terminating` on a `NotReady` node, `failover.forceDeleteAfter` set | `NodeLost`; force-delete the agent pod and the game pod once the deletion is older than that duration (§14) |
 | CR deleted | Finalizer (§8.8) |
 

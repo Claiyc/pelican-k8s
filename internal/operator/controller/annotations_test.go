@@ -225,3 +225,38 @@ func TestStartNoticeWaitsForTheSandbox(t *testing.T) {
 		t.Fatalf("notices %v", n)
 	}
 }
+
+// An image that cannot be pulled is announced once, however often kubelet tries.
+func TestImagePullFailureIsAnnouncedOnce(t *testing.T) {
+	h := newHarness(t, newGS(), newClass())
+	h.reconcile(2)
+	h.bind(h.createAgentPod(true), "node-a")
+	h.reconcile(2)
+	h.updateGS(func(gs *v1alpha1.GameServer) {
+		gs.Spec.Power = v1alpha1.PowerSpec{Desired: v1alpha1.PowerRunning, Generation: 1}
+	})
+	h.reconcile(1)
+	game := h.createGamePod()
+	h.bind(game, "node-a")
+	for _, w := range []corev1.ContainerStateWaiting{
+		{Reason: "ErrImagePull", Message: "not found"},
+		{Reason: "ImagePullBackOff", Message: `Back-off pulling image "example.com/game:1": ErrImagePull: not found`},
+		{Reason: "ErrImagePull", Message: "not found"},
+	} {
+		p := &corev1.Pod{}
+		h.get(p, game.Name)
+		p.Status.Phase = corev1.PodPending
+		p.Status.ContainerStatuses = []corev1.ContainerStatus{waitingContainer("game", w.Reason, w.Message)}
+		if err := h.c.Status().Update(context.Background(), p); err != nil {
+			t.Fatal(err)
+		}
+		h.reconcile(1)
+		if got := h.condReason(v1alpha1.ConditionGamePodReady); got != "ImagePullFailed" {
+			t.Fatalf("GamePodReady %s", got)
+		}
+	}
+	want := []string{"Creating the game pod...", "The image cannot be pulled, trying again: example.com/game:1: not found"}
+	if n := h.agent.Notices(); !slices.Equal(n, want) {
+		t.Fatalf("notices %v", n)
+	}
+}

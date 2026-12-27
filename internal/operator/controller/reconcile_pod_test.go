@@ -569,8 +569,14 @@ func TestGamePodReadyReasons(t *testing.T) {
 			h.pod.Spec.NodeName = ""
 			h.pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable, Message: "0/3 nodes are available"}}
 		}, "Unschedulable"},
-		"agent not ready":   {func(h *podHarness) { h.s.agentPod.Status.ContainerStatuses[0].Ready = false }, "AgentNotReady"},
-		"not running":       {func(h *podHarness) { h.pod.Status.ContainerStatuses = nil }, "Starting"},
+		"agent not ready": {func(h *podHarness) { h.s.agentPod.Status.ContainerStatuses[0].Ready = false }, "AgentNotReady"},
+		"not running":     {func(h *podHarness) { h.pod.Status.ContainerStatuses = nil }, "Starting"},
+		"image not pulled": {func(h *podHarness) {
+			h.pod.Status.ContainerStatuses = []corev1.ContainerStatus{waitingContainer(render.GameContainer, "ImagePullBackOff", "")}
+		}, "ImagePullFailed"},
+		"creating the container": {func(h *podHarness) {
+			h.pod.Status.ContainerStatuses = []corev1.ContainerStatus{waitingContainer(render.GameContainer, "ContainerCreating", "")}
+		}, "Starting"},
 		"shim not attached": {func(h *podHarness) { h.agent.shimPod = "" }, "ShimNotAttached"},
 		"other pod's shim":  {func(h *podHarness) { h.agent.shimPod = "old" }, "ShimNotAttached"},
 		"ready":             {func(h *podHarness) {}, "Ready"},
@@ -707,4 +713,38 @@ func TestGameReplicas(t *testing.T) {
 			t.Fatalf("err %v", err)
 		}
 	})
+}
+
+func waitingContainer(name, reason, msg string) corev1.ContainerStatus {
+	return corev1.ContainerStatus{Name: name, Image: "example.com/" + name + ":1", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: reason, Message: msg}}}
+}
+
+func TestImagePullFailure(t *testing.T) {
+	const cause = "not found"
+	game := func(reason, msg string) corev1.PodStatus {
+		return corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{waitingContainer("game", reason, msg)}}
+	}
+	for name, tc := range map[string]struct {
+		status corev1.PodStatus
+		want   string
+	}{
+		"failed attempt": {game("ErrImagePull", cause), "example.com/game:1: not found"},
+		"between attempts, same text": {
+			game("ImagePullBackOff", `Back-off pulling image "example.com/game:1": ErrImagePull: `+cause), "example.com/game:1: not found",
+		},
+		"no message":   {game("InvalidImageName", ""), "example.com/game:1: InvalidImageName"},
+		"crash loop":   {game("CrashLoopBackOff", "back-off"), ""},
+		"initializing": {game("PodInitializing", ""), ""},
+		"running":      {corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "game", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}}, ""},
+		"init container": {corev1.PodStatus{
+			InitContainerStatuses: []corev1.ContainerStatus{waitingContainer("probe", "ErrImagePull", cause)},
+			ContainerStatuses:     []corev1.ContainerStatus{waitingContainer("game", "PodInitializing", "")},
+		}, "example.com/probe:1: not found"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := imagePullFailure(&corev1.Pod{Status: tc.status}); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
 }
