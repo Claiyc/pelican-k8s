@@ -466,13 +466,13 @@ func (r *GameServerReconciler) reconcilePods(s *scope) error {
 	case restart:
 		r.setCondition(s, v1alpha1.ConditionRecreatePending, metav1.ConditionTrue, "RestartRequested", "restart requested; the pods are recreated once the process is offline and the agent has no in-flight work")
 	case s.sharedIPElsewhere != "":
-		r.setCondition(s, v1alpha1.ConditionRecreatePending, metav1.ConditionTrue, reasonSharedIPNodeMismatch,
+		r.setCondition(s, v1alpha1.ConditionRecreatePending, metav1.ConditionTrue, v1alpha1.ReasonSharedIPNodeMismatch,
 			fmt.Sprintf("the other servers on this LoadBalancer address run on %s, where it is announced; the server is stopped and its game pod recreated there", s.sharedIPElsewhere))
 		if err := r.stopToRecreate(s, "SharedIPMove", fmt.Sprintf("its game pod moves to %s, where the other servers on its address run", s.sharedIPElsewhere)); err != nil {
 			return err
 		}
 	case s.sharedIPPortsStale:
-		r.setCondition(s, v1alpha1.ConditionRecreatePending, metav1.ConditionTrue, reasonSharedIPPortsOutdated,
+		r.setCondition(s, v1alpha1.ConditionRecreatePending, metav1.ConditionTrue, v1alpha1.ReasonSharedIPPortsOutdated,
 			"the game pod predates the named ports its shared LoadBalancer Service targets and receives no traffic; the server is stopped and its game pod recreated")
 		if err := r.stopToRecreate(s, "SharedIPPorts", "its game pod predates the named ports its shared address targets"); err != nil {
 			return err
@@ -562,18 +562,18 @@ func (r *GameServerReconciler) reconcileGamePod(s *scope, lost, resizeRecreate *
 
 	switch {
 	case unschedulable(pod) != "":
-		r.setCondition(s, v1alpha1.ConditionGamePodReady, metav1.ConditionFalse, "Unschedulable", truncate(unschedulable(pod)))
+		r.setCondition(s, v1alpha1.ConditionGamePodReady, metav1.ConditionFalse, v1alpha1.ReasonUnschedulable, truncate(unschedulable(pod)))
 		s.requeue = requeueFast
 	case waitingForVolume(pod):
-		r.setCondition(s, v1alpha1.ConditionGamePodReady, metav1.ConditionFalse, "WaitingForVolume", "waiting for the volume to attach and mount on "+pod.Spec.NodeName)
+		r.setCondition(s, v1alpha1.ConditionGamePodReady, metav1.ConditionFalse, v1alpha1.ReasonWaitingForVolume, "waiting for the volume to attach and mount on "+pod.Spec.NodeName)
 		s.requeue = requeueFast
 	case s.agent == nil:
 		r.setCondition(s, v1alpha1.ConditionGamePodReady, metav1.ConditionFalse, "AgentNotReady", "waiting for the agent")
 	case imagePullFailure(pod) != "":
-		r.setCondition(s, v1alpha1.ConditionGamePodReady, metav1.ConditionFalse, reasonImagePullFailed, truncate(imagePullFailure(pod)))
+		r.setCondition(s, v1alpha1.ConditionGamePodReady, metav1.ConditionFalse, v1alpha1.ReasonImagePullFailed, truncate(imagePullFailure(pod)))
 		s.requeue = requeueFast
 	case !gameContainerRunning(pod):
-		r.setCondition(s, v1alpha1.ConditionGamePodReady, metav1.ConditionFalse, "Starting", "game container is not running yet")
+		r.setCondition(s, v1alpha1.ConditionGamePodReady, metav1.ConditionFalse, v1alpha1.ReasonStarting, "game container is not running yet")
 		s.requeue = requeueFast
 	default:
 		shim, err := s.agent.Shim(s.ctx)
@@ -584,7 +584,7 @@ func (r *GameServerReconciler) reconcileGamePod(s *scope, lost, resizeRecreate *
 		if shim.Attached && shim.PodUID == string(pod.UID) {
 			r.setCondition(s, v1alpha1.ConditionGamePodReady, metav1.ConditionTrue, "Ready", "")
 		} else {
-			r.setCondition(s, v1alpha1.ConditionGamePodReady, metav1.ConditionFalse, "ShimNotAttached", "waiting for the shim to connect to the agent")
+			r.setCondition(s, v1alpha1.ConditionGamePodReady, metav1.ConditionFalse, v1alpha1.ReasonShimNotAttached, "waiting for the shim to connect to the agent")
 			s.requeue = requeueFast
 		}
 	}
@@ -617,18 +617,18 @@ func (r *GameServerReconciler) announceStart(s *scope) {
 	switch cur.Reason {
 	case "NoPod":
 		msg = "Creating the game pod..."
-	case "Unschedulable":
+	case v1alpha1.ReasonUnschedulable:
 		msg = "The game pod cannot be scheduled yet: " + cur.Message
-	case "WaitingForVolume":
+	case v1alpha1.ReasonWaitingForVolume:
 		msg = "Waiting for the volume to attach and mount..."
-	case "Starting":
+	case v1alpha1.ReasonStarting:
 		// A pod kubelet has not taken up yet also reads Starting; its volume
 		// comes first and has its own line.
 		if s.pod == nil || !sandboxReady(s.pod) {
 			return
 		}
 		msg = "Pulling the image and starting the game container..."
-	case reasonImagePullFailed:
+	case v1alpha1.ReasonImagePullFailed:
 		msg = "The image cannot be pulled, trying again: " + cur.Message
 	default:
 		return
@@ -939,10 +939,6 @@ func sandboxReady(pod *corev1.Pod) bool {
 	}
 	return len(pod.Status.InitContainerStatuses)+len(pod.Status.ContainerStatuses) > 0
 }
-
-// reasonImagePullFailed is the GamePodReady reason while kubelet cannot get an
-// image of the game pod.
-const reasonImagePullFailed = "ImagePullFailed"
 
 // imagePullFailure returns which image of a pod kubelet cannot get and why. The
 // init containers count too: one of them runs the egg's image before the game

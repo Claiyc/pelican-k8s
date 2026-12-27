@@ -23,7 +23,7 @@ const (
 
 // extensionCapabilities names what this gateway can answer. The plugin hides
 // what it does not find here, so a plugin newer than its gateway keeps working.
-var extensionCapabilities = []string{"setup"}
+var extensionCapabilities = []string{"setup", "problems"}
 
 // Where /api/system/ips takes its addresses from.
 const (
@@ -122,15 +122,21 @@ func (h *Handler) addresses(ctx context.Context) (ips []string, source string) {
 			return ips, addressesFromMetalLB
 		}
 	}
+	return h.nodeAddresses(ctx), addressesFromNodes
+}
+
+func (h *Handler) nodeAddresses(ctx context.Context) []string {
 	nodes := &corev1.NodeList{}
-	if err := h.Store.Client.List(ctx, nodes); err == nil {
-		for _, n := range nodes.Items {
-			for _, a := range n.Status.Addresses {
-				if a.Type == corev1.NodeExternalIP || a.Type == corev1.NodeInternalIP {
-					ips = append(ips, a.Address)
-				}
+	if err := h.Store.Client.List(ctx, nodes); err != nil {
+		return nil
+	}
+	var ips []string
+	for _, n := range nodes.Items {
+		for _, a := range n.Status.Addresses {
+			if a.Type == corev1.NodeExternalIP || a.Type == corev1.NodeInternalIP {
+				ips = append(ips, a.Address)
 			}
 		}
 	}
-	return ips, addressesFromNodes
+	return ips
 }

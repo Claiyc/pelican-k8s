@@ -12,15 +12,6 @@ import (
 	"github.com/Claiyc/pelican-k8s/internal/operator/render"
 )
 
-// reasonSharedIPNodeMismatch marks a game pod that runs apart from the other
-// game pods sharing its LoadBalancer address (ARCHITECTURE.md 9.3).
-const reasonSharedIPNodeMismatch = "SharedIPNodeMismatch"
-
-// reasonSharedIPPortsOutdated marks a game pod that shares its LoadBalancer
-// address but predates the named ports its Service targets (ARCHITECTURE.md
-// 9.3).
-const reasonSharedIPPortsOutdated = "SharedIPPortsOutdated"
-
 // placeSharedIP places a game pod that shares its LoadBalancer address under
 // externalTrafficPolicy Local (ARCHITECTURE.md 9.3). The address is announced
 // from one node and only pods there receive traffic, so all game pods on it

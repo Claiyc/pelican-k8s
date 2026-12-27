@@ -13,6 +13,7 @@ import (
 
 	"github.com/Claiyc/pelican-k8s/api/v1alpha1"
 	"github.com/Claiyc/pelican-k8s/internal/operator/names"
+	"github.com/Claiyc/pelican-k8s/internal/operator/render"
 )
 
 func testNode(name string, addrs ...corev1.NodeAddress) *corev1.Node {
@@ -52,7 +53,7 @@ func TestAllocationNodes(t *testing.T) {
 		{name: "no nodes", ips: []string{"192.0.2.10"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, problem := allocationNodes(tc.nodes, tc.ips, v1alpha1.ExposureNodePort)
+			got, problem := render.AllocationNodes(tc.nodes, tc.ips, v1alpha1.ExposureNodePort)
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("nodes %v, want %v", got, tc.want)
 			}
@@ -61,7 +62,7 @@ func TestAllocationNodes(t *testing.T) {
 			}
 		})
 	}
-	_, problem := allocationNodes(cluster, []string{"192.0.2.10"}, v1alpha1.ExposureHostPort)
+	_, problem := render.AllocationNodes(cluster, []string{"192.0.2.10"}, v1alpha1.ExposureHostPort)
 	if !strings.Contains(problem, "192.0.2.10") || strings.Contains(problem, "externalTrafficPolicy") {
 		t.Fatalf("HostPort message %q", problem)
 	}
@@ -78,7 +79,7 @@ func TestPinsToAllocationNode(t *testing.T) {
 		{v1alpha1.ExposureSpec{Mode: v1alpha1.ExposureHostPort, ExternalTrafficPolicy: corev1.ServiceExternalTrafficPolicyCluster}, true},
 		{v1alpha1.ExposureSpec{Mode: v1alpha1.ExposureLoadBalancer}, false},
 	} {
-		if got := pinsToAllocationNode(tc.ex); got != tc.want {
+		if got := render.PinsToAllocationNode(tc.ex); got != tc.want {
 			t.Fatalf("%+v: %v, want %v", tc.ex, got, tc.want)
 		}
 	}
@@ -129,7 +130,7 @@ func TestNodePortAllocationIPOnNoNode(t *testing.T) {
 	}
 	gs := h.gs()
 	c := meta.FindStatusCondition(gs.Status.Conditions, v1alpha1.ConditionExposureReady)
-	if c == nil || c.Status != metav1.ConditionFalse || c.Reason != reasonAllocationIPNotOnNode || !strings.Contains(c.Message, "192.0.2.10") {
+	if c == nil || c.Status != metav1.ConditionFalse || c.Reason != v1alpha1.ReasonAllocationIPNotOnNode || !strings.Contains(c.Message, "192.0.2.10") {
 		t.Fatalf("exposure condition %+v", c)
 	}
 	if gs.Status.Phase == v1alpha1.PhaseError {

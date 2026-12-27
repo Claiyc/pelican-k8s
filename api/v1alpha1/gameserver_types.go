@@ -68,6 +68,44 @@ const (
 	ConditionRuntimeClassReady = "RuntimeClassReady"
 )
 
+// Condition reasons that something besides the operator reads: the gateway
+// derives a server's problems from them (ARCHITECTURE.md 5.10).
+const (
+	// GamePodReady is False with one of these while a start is held up.
+	ReasonUnschedulable    = "Unschedulable"
+	ReasonWaitingForVolume = "WaitingForVolume"
+	// ReasonImagePullFailed: kubelet cannot get an image of the game pod.
+	ReasonImagePullFailed = "ImagePullFailed"
+	ReasonStarting        = "Starting"
+	ReasonShimNotAttached = "ShimNotAttached"
+
+	// ExposureReady is False with one of these.
+
+	// ReasonPortOutOfRange: the API server refuses an allocation port as a
+	// NodePort. The server is not started until that is fixed.
+	ReasonPortOutOfRange = "PortOutOfRange"
+	// ReasonAllocationIPNotOnNode: under NodePort (externalTrafficPolicy
+	// Local) and HostPort, the allocation IP belongs to no node of a multi-node
+	// cluster, so the pod cannot run where that address delivers traffic.
+	ReasonAllocationIPNotOnNode = "AllocationIPNotOnNode"
+	// ReasonAddressMismatch: the two Services of a split exposure were given
+	// different addresses.
+	ReasonAddressMismatch = "AddressMismatch"
+	ReasonServiceError    = "ServiceError"
+	// ReasonAddressPending: the load balancer has not given an address yet.
+	ReasonAddressPending = "Pending"
+
+	// RecreatePending is True with one of these while the game pod is
+	// recreated for its shared LoadBalancer address (ARCHITECTURE.md 9.3).
+
+	// ReasonSharedIPNodeMismatch: it runs apart from the other game pods on
+	// the address.
+	ReasonSharedIPNodeMismatch = "SharedIPNodeMismatch"
+	// ReasonSharedIPPortsOutdated: it predates the named ports its Service
+	// targets.
+	ReasonSharedIPPortsOutdated = "SharedIPPortsOutdated"
+)
+
 // PanelSpec mirrors the server as the Panel describes it. It is written by the
 // gateway and must not be edited by hand.
 type PanelSpec struct {
