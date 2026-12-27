@@ -75,6 +75,18 @@ func processOffline(gs *v1alpha1.GameServer) bool {
 	return gs.Status.Process.State == "" || gs.Status.Process.State == v1alpha1.ProcessOffline
 }
 
+// offlineFromOOM reports whether the server is off because it ran out of
+// memory. The last exit stays in the status through later starts and stops, so
+// the process must have gone offline with it: the operator records the exit
+// when it tells the agent, which reports the process offline right after.
+func offlineFromOOM(gs *v1alpha1.GameServer) bool {
+	p := gs.Status.Process
+	if p.LastExit == nil || !p.LastExit.OOMKilled || !processOffline(gs) || wantsToRun(gs) {
+		return false
+	}
+	return p.Since == nil || p.Since.Sub(p.LastExit.At.Time) < time.Minute
+}
+
 // problemsOf returns what is wrong with a server, the most severe first. A
 // suspended server has no problems: it is off on purpose, and its class may
 // run no agent for it. pod is its game pod, or nil.
@@ -97,9 +109,8 @@ func problemsOf(gs *v1alpha1.GameServer, st *settings.Settings, pod *corev1.Pod,
 		}
 		out = append(out, problem{Code: rule.code, Severity: rule.severity, Since: since, Message: c.Message})
 	}
-	// Until something starts the server again: the exit stays in the status.
-	if e := gs.Status.Process.LastExit; e != nil && e.OOMKilled && processOffline(gs) && !wantsToRun(gs) {
-		out = append(out, problem{Code: "out_of_memory", Severity: severityWarning, Since: e.At})
+	if offlineFromOOM(gs) {
+		out = append(out, problem{Code: "out_of_memory", Severity: severityWarning, Since: gs.Status.Process.LastExit.At})
 	}
 	rank := map[string]int{severityDanger: 0, severityWarning: 1, severityInfo: 2}
 	slices.SortStableFunc(out, func(a, b problem) int { return cmp.Compare(rank[a.Severity], rank[b.Severity]) })

@@ -81,14 +81,14 @@ class Gateway
      */
     public function fetch(Node $node, string $path): array
     {
-        $state = $this->state($node);
-        if (!$state->isPelicanK8s() || $state->error !== null) {
-            return ['data' => null, 'error' => $state->error];
-        }
-
         $key = $this->key($node) . $path;
         if ($known = cache()->get($key)) {
             return $known;
+        }
+
+        $state = $this->state($node);
+        if (!$state->isPelicanK8s() || $state->error !== null) {
+            return ['data' => null, 'error' => $state->error];
         }
 
         $answer = ['data' => null, 'error' => null];
@@ -102,7 +102,8 @@ class Gateway
         } catch (Throwable $exception) {
             $answer['error'] = self::describe($exception);
             if ($exception instanceof ConnectionException) {
-                // The next pages do not wait for it again.
+                // Every open console page asks: without this, each would hold a PHP worker for the
+                // whole timeout. All answers come from one process, so the node counts as down.
                 $this->remember($node, $state->info, $answer['error']);
             }
         }

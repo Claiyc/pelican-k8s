@@ -102,6 +102,16 @@ func TestProblems(t *testing.T) {
 			gs.Spec.Power.Desired = v1alpha1.PowerStopped
 			gs.Status.Process = v1alpha1.ProcessStatus{State: "offline", LastExit: &v1alpha1.ExitStatus{Code: 137, OOMKilled: true, At: ago(time.Hour)}}
 		}, want: []string{"out_of_memory"}},
+		"out of memory, reported offline right after": {mutate: func(gs *v1alpha1.GameServer) {
+			offline := ago(time.Hour - 2*time.Second)
+			gs.Spec.Power.Desired = v1alpha1.PowerStopped
+			gs.Status.Process = v1alpha1.ProcessStatus{State: "offline", Since: &offline, LastExit: &v1alpha1.ExitStatus{Code: 137, OOMKilled: true, At: ago(time.Hour)}}
+		}, want: []string{"out_of_memory"}},
+		"out of memory, then a start and a normal stop": {mutate: func(gs *v1alpha1.GameServer) {
+			offline := ago(time.Minute)
+			gs.Spec.Power.Desired = v1alpha1.PowerStopped
+			gs.Status.Process = v1alpha1.ProcessStatus{State: "offline", Since: &offline, LastExit: &v1alpha1.ExitStatus{Code: 137, OOMKilled: true, At: ago(time.Hour)}}
+		}},
 		"out of memory, started again": {mutate: func(gs *v1alpha1.GameServer) {
 			gs.Status.Process = v1alpha1.ProcessStatus{State: "offline", LastExit: &v1alpha1.ExitStatus{Code: 137, OOMKilled: true, At: ago(time.Hour)}}
 		}},

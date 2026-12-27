@@ -136,7 +136,7 @@ class ServerDetails extends Component implements HasActions, HasSchemas
 
         return Section::make(trans(self::TEXT . 'history'))
             ->columns(['default' => 1, 'md' => 2])
-            ->visible($exit !== null || $scheduled)
+            ->visible($exit !== null || $snapshot !== null || $scheduled)
             ->schema([
                 TextEntry::make('last_exit')
                     ->label(trans(self::TEXT . 'last_exit'))
@@ -145,7 +145,7 @@ class ServerDetails extends Component implements HasActions, HasSchemas
                 TextEntry::make('last_snapshot')
                     ->label(trans(self::TEXT . 'last_snapshot'))
                     ->state($snapshot ? $this->time($snapshot) : trans(self::TEXT . 'no_snapshot'))
-                    ->visible($scheduled),
+                    ->visible($snapshot !== null || $scheduled),
             ]);
     }
 

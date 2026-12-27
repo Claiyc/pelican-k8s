@@ -125,6 +125,7 @@ return [
         'nodes' => 'Kubernetes nodes ready: :ready of :total',
         'unreachable' => 'The pelican-k8s gateway did not answer',
         'not_detected' => 'This node no longer answers as a pelican-k8s node',
+        'servers_failed' => 'The servers on the cluster could not be checked',
         'failed' => 'The Kubernetes details could not be loaded. The Panel log has the error.',
         'docs' => 'Documentation',
     ],
@@ -180,8 +181,8 @@ return [
             'body' => 'The Panel creates them on ports :panel, but the default class uses NodePort, which only allows :cluster. Change the range in the Panel settings. If your cluster allows other ports, set gateway.nodePortRange.',
         ],
         'orphans' => [
-            'heading' => '{1} One server exists on the cluster, but not in the Panel|[2,*] :count servers exist on the cluster, but not in the Panel',
-            'body' => ':names. They keep their volume and their address until their GameServer is deleted with kubectl.',
+            'heading' => '{1} One server is on the cluster, but the Panel does not list it on this node|[2,*] :count servers are on the cluster, but the Panel does not list them on this node',
+            'body' => ':names. A server that was deleted or moved to another node in the Panel can leave its volume and address behind. The documentation says what to check before you remove it.',
         ],
         'outdated' => [
             'heading' => 'The gateway is older than the plugin',

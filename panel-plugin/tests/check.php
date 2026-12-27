@@ -259,8 +259,27 @@ $scenarios = [
         hasNot($html, 'does not exist', 'the tab');
         hasNot($html, 'offers the addresses', 'the tab');
         hasNot($html, 'older than the plugin', 'the tab');
-        has($html, 'One server exists on the cluster, but not in the Panel', 'the tab');
+        has($html, 'One server is on the cluster, but the Panel does not list it on this node', 'the tab');
         has($html, 'left over (00000002-5e6f-4a7b-8c9d-0e1f2a3b4c5d)', 'the tab');
+    },
+    'the node tab names leftover servers only to those who may list servers' => function (User $admin, User $support, User $owner, Node $node) {
+        gateway([]);
+        allowSupport('view kubernetes');
+        hasNot(nodeTab($support, $node), 'left over', 'the tab');
+        allowSupport('viewList server');
+        has(nodeTab($support->refresh(), $node), 'left over', 'the tab');
+    },
+    'the node tab does not name a server the Panel has again' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
+        gateway([]);
+        $server->forceFill(['uuid' => '00000002-5e6f-4a7b-8c9d-0e1f2a3b4c5d'])->saveQuietly();
+        hasNot(nodeTab($admin, $node), 'left over', 'the tab');
+    },
+    'the node tab says when the servers cannot be read' => function (User $admin, User $support, User $owner, Node $node) {
+        Http::fake(fn ($request) => str_ends_with($request->url(), '/info') ? Http::response(fixture('info.json')) : Http::response(['error' => 'x'], 500));
+        $html = nodeTab($admin, $node);
+        has($html, 'The servers on the cluster could not be checked', 'the tab');
+        has($html, 'HTTP 500', 'the tab');
+        has($html, 'Kubernetes nodes ready: 1 of 3', 'the tab');
     },
     'the node tab reports a gateway older than the plugin' => function (User $admin, User $support, User $owner, Node $node) {
         gateway(['capabilities' => ['setup']]);
@@ -305,6 +324,10 @@ $scenarios = [
         foreach (['fi-callout', 'Bound by its address', 'What it gets', 'Applies once', 'No effect', 'History'] as $text) {
             hasNot($html, $text, 'the tab');
         }
+    },
+    'the server tab shows the last snapshot after the schedule was removed' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
+        gateway([], ['last_exit' => null, 'snapshot_schedule' => '']);
+        has(serverTab($admin, $server), 'Last volume snapshot', 'the tab');
     },
     'the server tab says when the server is not on the cluster' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
         gateway([], 404);

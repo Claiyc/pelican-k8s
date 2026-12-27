@@ -433,7 +433,7 @@ has the texts for the codes. The gateway derives them from the conditions of §7
 | `no_room` | `warning` | `GamePodReady=False`: `Unschedulable` | 1 min |
 | `storage_not_ready` | `warning` | `VolumeReady=False`; `GamePodReady=False`: `WaitingForVolume` | 5 min |
 | `start_hangs` | `warning` | `GamePodReady=False`: `Starting`, `ShimNotAttached` | 5 min |
-| `out_of_memory` | `warning` | the last exit, until the server is started again | |
+| `out_of_memory` | `warning` | `lastExit.oomKilled`, while the process is offline since that exit | |
 | `moving_to_address` | `info` | `RecreatePending`: `SharedIPNodeMismatch`, `SharedIPPortsOutdated` | |
 
 `GamePodReady` counts only while the server is meant to run, and from the creation of the game pod, since
