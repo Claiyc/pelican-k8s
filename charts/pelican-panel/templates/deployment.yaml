@@ -114,6 +114,11 @@ spec:
           volumeMounts:
             - name: pelican-data
               mountPath: /pelican-data
+            {{- if not (include "pelican-panel.mountsPlugins" .) }}
+            - name: pelican-data
+              mountPath: /var/www/html/plugins
+              subPath: plugins
+            {{- end }}
             {{- with .Values.extraVolumeMounts }}
             {{- tpl (toYaml .) $ | nindent 12 }}
             {{- end }}

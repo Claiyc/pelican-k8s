@@ -14,6 +14,9 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 * A game server image that cannot be pulled shows as `GamePodReady=False` with reason `ImagePullFailed` and as a console line, both with the image and the registry's answer. It used to read `Starting`.
 
+### Fixed
+* The `pelican-panel` chart keeps installed Panel plugins on its volume (chart `0.1.10`). They were gone after every restart of the Panel pod; install them once more after the upgrade.
+
 ## [2.8.0] - 2026-12-25
 
 ### Upgrade notes

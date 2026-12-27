@@ -17,7 +17,7 @@ No separate worker/scheduler Deployment is needed or wanted.
 
 ```
 charts/pelican-panel/
-  Chart.yaml            name pelican-panel, version 0.1.9, appVersion v1.0.1
+  Chart.yaml            name pelican-panel, version 0.1.10, appVersion v1.0.1
   values.yaml           fully commented defaults
   values.schema.json    types, allowed values and defaults of every value, checked by Helm
   README.md             every value documented
@@ -28,7 +28,7 @@ charts/pelican-panel/
     secret.yaml         chart-managed APP_KEY / generated passwords
     deployment.yaml     the Panel pod
     service.yaml        ClusterIP :80 -> named port "http"
-    pvc.yaml            /pelican-data (existingClaim supported)
+    pvc.yaml            /pelican-data, with the Panel's plugins (existingClaim supported)
     ingress.yaml        optional Ingress (className / annotations / TLS)
     route.yaml          optional OpenShift Route (edge TLS)
     scc-rolebinding.yaml optional SCC RoleBinding
