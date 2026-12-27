@@ -224,3 +224,23 @@ func TestPlainHTTPPanel(t *testing.T) {
 		}
 	}
 }
+
+func TestNodePortRange(t *testing.T) {
+	setBase(t)
+	for v, want := range map[string]PortRange{
+		"":            {From: 30000, To: 32767},
+		"20000-40000": {From: 20000, To: 40000},
+	} {
+		t.Setenv("PELICAN_GW_NODE_PORT_RANGE", v)
+		c, err := FromEnv()
+		if err != nil || c.NodePortRange != want {
+			t.Errorf("%q: got %+v, %v", v, c, err)
+		}
+	}
+	for _, v := range []string{"30000", "0-10", "40000-20000", "1-70000", "a-b"} {
+		t.Setenv("PELICAN_GW_NODE_PORT_RANGE", v)
+		if _, err := FromEnv(); err == nil {
+			t.Errorf("%q was accepted", v)
+		}
+	}
+}

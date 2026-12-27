@@ -53,6 +53,7 @@ file against it when the file starts with
 | `gateway.advertisedVersion` | `1.0.0` | Wings version reported in `User-Agent` and `/api/system` |
 | `gateway.allowedOrigins` | `[]` | Extra websocket origins |
 | `gateway.externalIPs` | `[]` | Addresses returned by `/api/system/ips` (falls back to the default class's `exposure.externalIPs`, then the MetalLB pools with `gateway.metallb.discoverPools`, then node addresses) |
+| `gateway.nodePortRange` | `30000-32767` | The API server's `--service-node-port-range`, which it does not publish. The Panel plugin uses it to warn about allocation ports; it blocks nothing |
 | `gateway.metallb.discoverPools` / `.poolNames` / `.maxAddresses` | `false` / `[]` / `256` | Offer MetalLB `IPAddressPool` addresses from `/api/system/ips` (empty `poolNames` = every pool) |
 | `gateway.remoteURL` | `http://<release>-gateway.<ns>.svc:8081` (`https://` with `tls.enabled`) | How agents reach the gateway; with `tls.enabled` an `https` URL whose host goes on the gateway's certificate |
 | `gateway.resyncInterval` | `15m` | Panel/cluster drift check |

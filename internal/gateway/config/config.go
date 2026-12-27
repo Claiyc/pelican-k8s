@@ -45,6 +45,9 @@ type Config struct {
 	MetalLBPoolNames []string
 	// MetalLBMaxAddresses caps the discovered addresses. Zero means the default.
 	MetalLBMaxAddresses int
+	// NodePortRange is the API server's --service-node-port-range, which it
+	// does not publish. It is only used to warn about allocation ports.
+	NodePortRange PortRange
 	// ResyncInterval is the Panel/CR drift check period.
 	ResyncInterval time.Duration
 	// SFTPHostKeySecret names the Secret holding the gateway's SSH host key.
@@ -67,6 +70,25 @@ type Config struct {
 	// CA (pki.CertFile, pki.KeyFile, pki.CAFile): the remote API serves TLS
 	// and calls to agents are HTTPS with a client certificate.
 	TLSDir string
+}
+
+// PortRange is an inclusive range of ports.
+type PortRange struct {
+	From int32 `json:"from"`
+	To   int32 `json:"to"`
+}
+
+// defaultNodePortRange is Kubernetes' default --service-node-port-range.
+const defaultNodePortRange = "30000-32767"
+
+func parsePortRange(v string) (PortRange, error) {
+	from, to, ok := strings.Cut(strings.TrimSpace(v), "-")
+	a, errA := strconv.ParseInt(from, 10, 32)
+	b, errB := strconv.ParseInt(to, 10, 32)
+	if !ok || errA != nil || errB != nil || a < 1 || a > b || b > 65535 {
+		return PortRange{}, fmt.Errorf("%q is not a port range like %s", v, defaultNodePortRange)
+	}
+	return PortRange{From: int32(a), To: int32(b)}, nil
 }
 
 // FromEnv builds a Config from environment variables (PELICAN_GW_*).
@@ -109,6 +131,11 @@ func FromEnv() (*Config, error) {
 		}
 		c.AgentWait = d
 	}
+	r, err := parsePortRange(envOr("PELICAN_GW_NODE_PORT_RANGE", defaultNodePortRange))
+	if err != nil {
+		return nil, fmt.Errorf("PELICAN_GW_NODE_PORT_RANGE: %w", err)
+	}
+	c.NodePortRange = r
 	sftpErr := c.sftpLimitsFromEnv()
 	if v := os.Getenv("PELICAN_GW_METALLB_MAX_ADDRESSES"); v != "" {
 		n, err := strconv.Atoi(v)
