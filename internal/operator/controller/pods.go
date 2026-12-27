@@ -224,7 +224,7 @@ func (r *GameServerReconciler) agentWork(s *scope) []string {
 func (r *GameServerReconciler) relocate(s *scope) error {
 	game := s.pod
 	if game != nil && game.DeletionTimestamp.IsZero() && game.Spec.NodeName == "" && requiresAgentNode(game) && s.in.GameAffinity != render.GameAffinityRequired {
-		r.event(s, corev1.EventTypeNormal, "Replace", "replacing pending game pod %s: the agent has no in-flight work any more", game.Name)
+		r.event(s, corev1.EventTypeNormal, "Replace", "replacing pending game pod %s: it no longer has to join its agent pod", game.Name)
 		if err := r.deletePod(s, game); err != nil {
 			return err
 		}

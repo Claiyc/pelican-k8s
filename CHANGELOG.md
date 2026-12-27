@@ -16,6 +16,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 * The `pelican-panel` chart keeps installed Panel plugins on its volume (chart `0.1.10`). They were gone after every restart of the Panel pod; install them once more after the upgrade.
+* The gateway sends the CORS headers Wings sends and answers preflight requests. Without them the Panel showed "Node is not reachable from your browser" on a working node, and the browser refused file uploads to it.
+* A server created without running its egg's install script (*Run Install Script?* off) finishes installing. It stayed in the phase `Installing`, and with a shared LoadBalancer address it never started.
+* The first server to start on a shared LoadBalancer address starts while its agent has work in progress, such as a backup or an SFTP session. Its game pod stayed `Pending` until the work ended.
 
 ## [2.8.0] - 2026-12-25
 
