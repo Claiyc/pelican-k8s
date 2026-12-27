@@ -91,7 +91,8 @@ type Input struct {
 	NodeNames []string
 	// SharedIPNode, when set, is the only node a new game pod sharing its
 	// LoadBalancer address may run on: the node of the other game pods on
-	// that address (ARCHITECTURE.md 9.3).
+	// that address, or of its busy agent pod while there are none
+	// (ARCHITECTURE.md 9.3).
 	SharedIPNode string
 	// GameAffinity is the game pod's pod affinity toward the agent pod.
 	GameAffinity GameAffinity

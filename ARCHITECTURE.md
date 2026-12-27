@@ -1654,7 +1654,9 @@ delivers only to pods on that node. So for such a server the operator:
 - adds a required pod affinity (`kubernetes.io/hostname`) toward the game pods with the same label. The
   first one runs wherever the scheduler puts it and the others follow; a game pod that does not fit on
   that node stays `Pending` (`GamePodReady=False`, `Unschedulable`). The agent pods follow their game
-  pods as usual (§7.7)
+  pods as usual (§7.7). While its agent has in-flight work, the first one is pinned to the agent's node by
+  node affinity instead of the required pod affinity of §7.7: the scheduler exempts the first pod from the
+  shared-address term only when the pod matches all its required terms
 - pins a new game pod by node affinity to the node most of the other game pods on the address run on
   (a tie goes to the node of the oldest pod), so it cannot join a stray pod elsewhere. The pin is not
   part of the template hash; a `Pending` game pod whose pin no longer names that node is replaced

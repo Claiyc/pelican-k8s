@@ -18,7 +18,10 @@ import (
 // gather on one node. It sets In.SharedIPNode, the node of the other pods,
 // which a new game pod is pinned to, and s.sharedIPElsewhere when the
 // server's running game pod is off the node they gather on (relabelled in
-// place, or placed before the others). It sets s.sharedIPPortsStale when the
+// place, or placed before the others). Without other pods, a game pod that has
+// to join its busy agent is pinned to the agent's node instead of requiring the
+// agent by pod affinity: the scheduler lets the first pod of a group through
+// only if it matches all its own required terms. It sets s.sharedIPPortsStale when the
 // game pod declares none of the named ports the Service targets.
 func (r *GameServerReconciler) placeSharedIP(s *scope) error {
 	s.in.SharedIPNode, s.sharedIPElsewhere, s.sharedIPPortsStale = "", "", false
@@ -43,6 +46,9 @@ func (r *GameServerReconciler) placeSharedIP(s *scope) error {
 		}
 	}
 	s.in.SharedIPNode = gatherNode(others)
+	if s.in.SharedIPNode == "" && s.in.GameAffinity == render.GameAffinityRequired {
+		s.in.SharedIPNode, s.in.GameAffinity = s.agentPod.Spec.NodeName, render.GameAffinityNone
+	}
 	if pod := s.pod; pod != nil && ready[pod.Spec.NodeName] && pod.DeletionTimestamp.IsZero() {
 		if n := gatherNode(all); n != "" && n != pod.Spec.NodeName {
 			s.sharedIPElsewhere = n
@@ -136,14 +142,15 @@ func (r *GameServerReconciler) stopToRecreate(s *scope, event, note string) erro
 }
 
 // replaceStaleSharedIPPin replaces a pending game pod pinned to a node the
-// other servers on its address have left, so the new one follows them.
+// other servers on its address have left, so the new one follows them, or to
+// its agent's node once the agent's work has ended or others are on the address.
 func (r *GameServerReconciler) replaceStaleSharedIPPin(s *scope) error {
 	game := s.pod
 	if game == nil || !game.DeletionTimestamp.IsZero() || game.Spec.NodeName != "" ||
 		render.SharedIP(s.in) == "" || pinnedNode(game) == s.in.SharedIPNode {
 		return nil
 	}
-	r.event(s, corev1.EventTypeNormal, "Replace", "replacing pending game pod %s: the other servers on its address moved", game.Name)
+	r.event(s, corev1.EventTypeNormal, "Replace", "replacing pending game pod %s: its node affinity is out of date", game.Name)
 	if err := r.deletePod(s, game); err != nil {
 		return err
 	}
