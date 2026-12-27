@@ -349,20 +349,19 @@ stop, not from the start that is waiting. The gateway counts from the game pod's
 - **UI design statement**: an infolist, in this order, each part hidden when it has nothing to say:
   1. *Problems*: from the catalog, with the Kubernetes message and one sentence on the fix, linking to
      the matching section of the docs.
-  2. *Where it runs*: Kubernetes node, and what binds it there, as one sentence ("Shares 10.0.0.5 with
-     3 servers and runs where that address is announced", "192.168.1.20 belongs to node-c"). The class
-     name.
-  3. *What it gets*: a table with memory, CPU and disk: Panel value, limit, reserved on the node while
-     running. Disk: volume size, and `DiskShrinkRefused` as a sentence.
-  4. *Waiting for the next stop*: changes that are saved but not applied (`RecreatePending`,
+  2. *Scheduling*: Kubernetes node, the class name, and the *Node constraint* its address sets ("Node
+     announcing 10.0.0.5 (shared with 3 other servers)", "Node address 192.168.1.20 (node-c)").
+  3. *Resources*: a table with memory, CPU and disk: Panel limit, limit, request. Disk: the size of the
+     PersistentVolumeClaim, and `DiskShrinkRefused` as a sentence.
+  4. *Pending changes*: changes that are saved but not applied (`RecreatePending`,
      `ResizePending`).
-  5. *No effect here*: Panel settings the server has that Kubernetes ignores: swap, IO weight, CPU
+  5. *Unsupported settings*: Panel settings the server has that Kubernetes ignores: swap, IO weight, CPU
      pinning, mounts. The OOM killer setting is not listed: the Panel's default is the ignored value,
      so the line would appear on nearly every server.
   6. *Last exit*: code, time, out of memory. *Last volume snapshot*: time, when the class has a
      schedule.
   7. *Conditions*: the raw list (type, status, reason, message), collapsed.
-- **States**: no `GameServer` → "This server does not exist on the cluster", and that the gateway
+- **States**: no `GameServer` → "GameServer not found", and that the gateway
   creates it at its next synchronization; gateway too old for `/servers` → a line that says so; gateway
   unreachable → §4.7; Docker Wings node → no tab.
 - **Data**: `GET /servers/{uuid}`; settings and mounts from the Panel database.

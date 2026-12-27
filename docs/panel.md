@@ -368,7 +368,7 @@ Each platform is a Kubernetes node. A block is a game pod, as high as the memory
 it reserves compared with the largest server; a small cylinder is an agent pod,
 which also runs while its server is off. A line joins the two when they run on
 different nodes. Pods that no node has room for stand on a platform of their
-own, *Waiting for a node*. A yellow edge marks a cordoned node, a red one a node
+own, *Unscheduled*. A yellow edge marks a cordoned node, a red one a node
 that is not ready.
 
 Drag to turn the view, right-drag to move it, and hold Ctrl (⌘ on a Mac) with the
@@ -377,7 +377,7 @@ also why it does not run and a link to its page. The view refreshes every 10
 seconds, and a server that starts on another node moves there.
 
 It shows only the pods of pelican-k8s, so the memory it adds up is not all that
-is in use on a node. Without WebGL, *Show as a list* has the same content.
+is in use on a node. Without WebGL, *Show as table* has the same content.
 
 ### Install
 

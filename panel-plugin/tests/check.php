@@ -253,13 +253,13 @@ $scenarios = [
         }
         $html = nodeTab($admin, $node);
         has($html, 'Kubernetes nodes ready: 1 of 3', 'the tab');
-        has($html, 'Backups of this node are stored on the cluster', 'the tab');
+        has($html, 'Local backups are not persistent', 'the tab');
         has($html, 'ports 25000-31000, but the default class uses NodePort, which only allows 30000-32767', 'the tab');
-        has($html, 'Mounts are assigned to this node', 'the tab');
-        hasNot($html, 'does not exist', 'the tab');
-        hasNot($html, 'offers the addresses', 'the tab');
+        has($html, 'Panel mounts not supported', 'the tab');
+        hasNot($html, 'not found', 'the tab');
+        hasNot($html, 'Allocation addresses are node addresses', 'the tab');
         hasNot($html, 'older than the plugin', 'the tab');
-        has($html, 'One server is on the cluster, but the Panel does not list it on this node', 'the tab');
+        has($html, '1 orphaned GameServer', 'the tab');
         has($html, 'left over (00000002-5e6f-4a7b-8c9d-0e1f2a3b4c5d)', 'the tab');
     },
     'the node tab names leftover servers only to those who may list servers' => function (User $admin, User $support, User $owner, Node $node) {
@@ -277,21 +277,21 @@ $scenarios = [
     'the node tab says when the servers cannot be read' => function (User $admin, User $support, User $owner, Node $node) {
         Http::fake(fn ($request) => str_ends_with($request->url(), '/info') ? Http::response(fixture('info.json')) : Http::response(['error' => 'x'], 500));
         $html = nodeTab($admin, $node);
-        has($html, 'The servers on the cluster could not be checked', 'the tab');
+        has($html, 'GameServer check failed', 'the tab');
         has($html, 'HTTP 500', 'the tab');
         has($html, 'Kubernetes nodes ready: 1 of 3', 'the tab');
     },
     'the node tab reports a gateway older than the plugin' => function (User $admin, User $support, User $owner, Node $node) {
         gateway(['capabilities' => ['setup']]);
-        has(nodeTab($admin, $node), 'The gateway is older than the plugin', 'the tab');
+        has(nodeTab($admin, $node), 'Gateway older than the plugin', 'the tab');
     },
     'the node tab reports unusable addresses' => function (User $admin, User $support, User $owner, Node $node) {
         gateway(['default_class' => ['exposure_mode' => 'LoadBalancer']]);
-        has(nodeTab($admin, $node), 'The Panel offers the addresses of the Kubernetes nodes', 'the tab');
+        has(nodeTab($admin, $node), 'Allocation addresses are node addresses', 'the tab');
     },
     'the node tab reports a missing class' => function (User $admin, User $support, User $owner, Node $node) {
         gateway(['default_class' => ['found' => false, 'exposure_mode' => null]]);
-        has(nodeTab($admin, $node), 'The default class "default" does not exist', 'the tab');
+        has(nodeTab($admin, $node), 'Default GameServerClass "default" not found', 'the tab');
     },
     'a sound setup shows no findings' => function (User $admin, User $support, User $owner, Node $node) {
         BackupHost::create(['name' => 's3', 'schema' => 's3', 'configuration' => []])->nodes()->attach($node);
@@ -308,10 +308,10 @@ $scenarios = [
         }
         $html = serverTab($admin, $server);
         foreach ([
-            'The Docker image cannot be pulled', 'about ImagePullFailed', 'operations.md#troubleshooting',
-            'node-a', 'Shares 10.0.0.5 with one other server and runs where that address is announced',
-            '1.00 GiB', '200%', '50%', '2.00 GiB, also while it is off', 'about ShrinkRefused', 'About TemplateChanged', 'Swap', 'CPU pinning',
-            'Out of memory (exit code 137)', 'Last volume snapshot', 'RecreatePending',
+            'Image pull failed', 'about ImagePullFailed', 'operations.md#troubleshooting',
+            'node-a', 'Node announcing 10.0.0.5 (shared with 1 other server)',
+            '1.00 GiB', '200%', '50%', '2.00 GiB (PersistentVolumeClaim)', 'about ShrinkRefused', 'About TemplateChanged', 'Swap', 'CPU pinning',
+            'OOMKilled (exit code 137)', 'Last volume snapshot', 'RecreatePending',
         ] as $text) {
             has($html, $text, 'the tab');
         }
@@ -320,8 +320,8 @@ $scenarios = [
     'the server tab of a healthy server that is off is short' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
         gateway([], ['problems' => [], 'node' => '', 'binding' => null, 'resources' => null, 'pending' => [], 'disk_shrink_refused' => '', 'last_exit' => null, 'last_snapshot' => null, 'snapshot_schedule' => '', 'conditions' => []]);
         $html = serverTab($admin, $server);
-        has($html, 'none, the server is off', 'the tab');
-        foreach (['fi-callout', 'Bound by its address', 'What it gets', 'Applies once', 'No effect', 'History'] as $text) {
+        has($html, 'Not scheduled', 'the tab');
+        foreach (['fi-callout', 'Node constraint', 'Resources', 'Pending changes', 'Unsupported settings', 'History'] as $text) {
             hasNot($html, $text, 'the tab');
         }
     },
@@ -331,11 +331,11 @@ $scenarios = [
     },
     'the server tab says when the server is not on the cluster' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
         gateway([], 404);
-        has(serverTab($admin, $server), 'This server does not exist on the cluster', 'the tab');
+        has(serverTab($admin, $server), 'GameServer not found', 'the tab');
     },
     'the server tab says when the gateway is too old' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
         gateway(['capabilities' => ['setup']], 404);
-        has(serverTab($admin, $server), 'The gateway is too old', 'the tab');
+        has(serverTab($admin, $server), 'Gateway version does not report the server status', 'the tab');
     },
     'the server tab says when the gateway is down or fails' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
         gateway([], 500);
@@ -362,7 +362,7 @@ $scenarios = [
         has(page('/admin/servers', $admin), 'pelican-k8s.server-problems', 'the server list');
         $html = problemList($admin);
         has($html, 'Servers with problems', 'the list');
-        has($html, 'The Docker image cannot be pulled', 'the list');
+        has($html, 'Image pull failed', 'the list');
         // The link opens the tab: its key is in the page.
         check(preg_match("~/admin/servers/$server->id/edit\?tab=([^\"]+)\"~", $html, $link) === 1, 'a link to the server');
         has(page("/admin/servers/$server->id/edit", $admin), urldecode($link[1]), 'the server page');
@@ -435,7 +435,7 @@ $scenarios = [
         check(str_ends_with($data[$server->uuid]['url'], "/admin/servers/$server->id/edit"), "a link to the server, got {$data[$server->uuid]['url']}");
         check(!$data['33333333-3333-4333-8333-333333333333']['known'] && $data['33333333-3333-4333-8333-333333333333']['url'] === null, 'a server the Panel does not list');
         has($html, '0/3 nodes are available', 'the list');
-        has($html, 'This server is not in the Panel.', 'the list');
+        has($html, 'Not in the Panel', 'the list');
         check(!str_contains($html, '<script>alert'), 'names to be escaped');
         check(str_contains($html, basename(TopologyViewer::url())), 'the address of the 3D view');
     },
@@ -449,7 +449,7 @@ $scenarios = [
     'the topology tab says when the gateway is down' => function (User $admin, User $support, User $owner, Node $node) {
         gatewayWithTopology(null);
         $html = topologyTab($admin, $node);
-        has($html, 'The pelican-k8s gateway did not answer', 'the tab');
+        has($html, 'Gateway unreachable', 'the tab');
         has($html, 'connection refused', 'the tab');
         check(str_contains($html, 'data-topology=""'), 'no data for the 3D view');
     },
@@ -520,7 +520,7 @@ $scenarios = [
         gatewayGoesDown($node);
         check(str_contains(page("/admin/nodes/$node->id", $admin), 'pelican-k8s.node-setup'), 'the tab on the node page');
         $html = nodeTab($admin, $node);
-        has($html, 'The pelican-k8s gateway did not answer', 'the tab');
+        has($html, 'Gateway unreachable', 'the tab');
         has($html, 'connection refused', 'the tab');
     },
     'users are warned while a known gateway is down' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
