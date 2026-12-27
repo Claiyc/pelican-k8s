@@ -41,8 +41,8 @@ Non-goals:
   the question comes up, with the registration hooks of §3. It adds no pages and no navigation group,
   and it does not change the Panel's own fields, tables or dialogs (X-03, X-05, X-06, X-07).
 - **R5 Display only.** No endpoint of the extension API changes anything, and the gateway gets no new
-  write permission for it, not even for dry runs. Anything that writes needs its own decision first
-  (X-10 to X-12).
+  write permission for it, not even for dry runs. Actions are future options, listed in
+  §6.2; each needs its own decision and changes this rule first.
 - **R6 Every UI decision has a record.** Each element the plugin adds has a record in §5 with a use
   case and a UI design statement; each element considered and not built has one in §6. A UI change
   without a record, or one that contradicts its record, is not merged: the record changes in the
@@ -474,7 +474,9 @@ Two things the implementation has to get right:
   access to their page and contain nothing a user of the server should not see.
 - **Phase**: P0.
 
-## 6. Rejected and deferred UI decisions
+## 6. Not in the first version
+
+### 6.1 Rejected and deferred UI decisions
 
 #### X-01 Class editor and class page (rejected)
 
@@ -516,8 +518,7 @@ Two things the implementation has to get right:
 - **Use case**: an admin adds allocations or starts a transfer to the cluster and wants the checks
   there.
 - **Why not**: neither has a hook. UI-07 shows the result on the same page as the allocation list. A
-  second "add allocations" form in the plugin would copy the Panel's form and write to its database
-  through internal services.
+  second "add allocations" form in the plugin is an action (X-14).
 
 #### X-07 Kubernetes columns in the Panel's server tables (rejected)
 
@@ -538,34 +539,58 @@ Two things the implementation has to get right:
   cluster's logging. Events mostly repeat what the conditions say; where a condition says too little, as
   with image pulls, the condition gets better (§5.3).
 
-#### X-10 Change a server's class (deferred)
-
-- **Use case**: an admin moves a server to another class, today with `kubectl edit`.
-- **Why deferred**: it is an action, not a display, and needs a preflight for addresses, storage and
-  resources to be better than `kubectl`. Decided when UI-04 and UI-07 are in use and show whether admins
-  ask for it.
-
-#### X-11 Class by egg for new servers (moved out of the plugin)
-
-- **Use case**: Minecraft servers get a class with SSD storage, everything else the default class. Today
-  the class can be changed only after the volume was created.
-- **Why not here**: the gateway chooses the class when it creates the `GameServer`, so this is a chart
-  value of the gateway (egg UUID → class) that works without the plugin (R1) and with GitOps. It gets
-  its own issue.
-
-#### X-12 Volumes left by deleted servers (rejected)
-
-- **Use case**: with `deletionPolicy: Retain`, volumes of deleted servers add up, and the admin wants to
-  delete some.
-- **Why not**: `Retain` is the safety net for a server that was deleted in the Panel by mistake or by an
-  attacker. A delete button in the same Panel removes the net. `docs/operations.md` gets the `kubectl`
-  commands to list and delete them.
-
 #### X-13 Hint in the creation wizard that a server will not fit (deferred)
 
 - **Use case**: an admin enters 32 GiB and learns after creation that no node has that much.
 - **Why deferred**: the best place for UI-08's first sentence, but it needs the form hook of X-03, with
   the same risk. Decided after P3, when it is clear how stable the form keys are.
+
+### 6.2 Future options: actions in the Panel
+
+The first version only displays (R5). Two extensions are kept open. Neither is planned into a phase;
+display records and the extension API do not have to change for them.
+
+**Option B: display plus class change.** Adds X-10 only. The next step if admins ask for it once UI-04
+and UI-07 are in use.
+
+**Option C: all actions.** Adds X-11, X-12 and X-14 to option B. X-12 carries the most risk and can be
+left out on its own.
+
+Both need: write endpoints in the extension API, a permission per kind of action beside "View
+Kubernetes", a confirmation that says whether the action can be undone, and an entry in the Panel's
+activity log.
+
+#### X-10 Change a server's class (option B)
+
+- **Use case**: an admin moves a server to another class, today with `kubectl edit`.
+- **What it needs**: a preflight that shows, before the change, whether the server's allocations work
+  with the new class (§7), which resources change, that the volume keeps its storage class, and when the
+  change applies. Without it the Panel is no better than `kubectl`.
+- **Where**: a header action in UI-04.
+
+#### X-11 Class by egg for new servers (option C)
+
+- **Use case**: Minecraft servers get a class with SSD storage, everything else the default class. Today
+  the class can be changed only after the volume was created.
+- **What it needs**: the gateway chooses the class when it creates the `GameServer`, so the rules (egg
+  UUID → class) are a chart value of the gateway first. That works without the plugin (R1) and with
+  GitOps, and gets its own issue. Option C adds editing the rules in the Panel, only where Helm or Argo
+  CD does not manage them.
+
+#### X-12 Delete volumes left by deleted servers (option C)
+
+- **Use case**: with `deletionPolicy: Retain`, volumes of deleted servers add up, and the admin wants to
+  delete some.
+- **What it needs**: an answer to the main risk. `Retain` is the safety net for a server that was
+  deleted in the Panel by mistake or by an attacker, and a delete button in the same Panel removes the
+  net. A minimum age before a volume can be deleted would keep most of it. Until then,
+  `docs/operations.md` gets the `kubectl` commands to list and delete them.
+
+#### X-14 Add allocations with checks (option C)
+
+- **Use case**: an admin adds ports and wants to know before saving which of them cannot work.
+- **What it needs**: a copy of the Panel's allocation form that creates allocations through the Panel's
+  internal services, which may change in any release. UI-07 shows the same result right after saving.
 
 ## 7. Allocation checks
 
@@ -605,7 +630,7 @@ gateway and checks that every page it touches renders, also with the gateway dow
 - **P3 Room**: `/capacity`, `gateway.clusterRead`, UI-08, UI-09.
 
 P0 and P1 need no new cluster permission and answer the questions tickets are about. Whether P2 and P3
-are worth building is decided after P1.
+are worth building is decided after P1, and so are the actions of §6.2.
 
 ## 9. Open questions
 
