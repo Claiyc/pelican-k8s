@@ -6,62 +6,79 @@ and `docs/`, and the phase is marked done here.
 
 ## 1. Goal
 
-pelican-k8s knows things the Panel cannot see: why a server is `Pending`, which node an allocation IP
-pins a server to, whether a port is inside the NodePort range or already taken in the cluster, what
-requests and limits a class turns Panel values into. Today an admin learns most of this from `kubectl`
-after a server has already failed, and a user learns none of it.
+pelican-k8s knows things the Panel cannot see: that a server waits because no node has room, that its
+address will never work, that its local backups disappear with the agent pod. Today an admin learns
+this from `kubectl` after a server has already failed, and a user learns little of it.
 
-The plugin shows this in the Panel and lets admins check allocations and classes before a server
-depends on them.
+The plugin answers five questions, each on the Panel page where it comes up:
+
+| Who | Question | Where |
+|---|---|---|
+| User | Is something wrong that the console does not tell me, and can I do something about it? | Console page (UI-01, UI-02) |
+| User | Are my backups safe? | Backups page (UI-03) |
+| Admin | What is wrong with this server, and what did Kubernetes make of its settings? | The server's own admin page (UI-04) |
+| Admin | Which servers have a problem right now? | The admin server list (UI-05) |
+| Admin | Is this node set up right, which allocations cannot work, and does another server fit? | The node's own admin page (UI-06 to UI-09) |
 
 Non-goals:
 
 - changing the Panel (the plugin uses the Panel's plugin system and nothing else)
-- making the Panel a Kubernetes console (no pod logs, no YAML, no arbitrary resource editing)
-- editing cluster policy (`GameServerClass` objects stay owned by whoever applies them, see X-01)
+- making the Panel a Kubernetes console (no pod logs, no events, no YAML, no resource editing)
+- acting on the cluster: the plugin only displays (R5)
+- a second admin area beside the Panel's own (R4)
 
 ## 2. Ground rules
 
-- **R1 Optional.** Every pelican-k8s feature works without the plugin. The plugin never holds the only
-  copy of something a server needs: state that affects servers lives in the cluster (the `GameServer`
-  spec, a gateway ConfigMap) and is written through the gateway. Uninstalling the plugin removes UI,
-  nothing else.
+- **R1 Optional.** Every pelican-k8s feature works without the plugin, and the plugin holds no state a
+  server needs. Uninstalling it removes UI, nothing else.
 - **R2 No cluster credentials in the Panel.** The Panel is the internet-facing component. The plugin
   talks only to the gateway's extension API (§4.3), authenticated with the node's daemon token, the
   same token the Panel already uses for Wings calls. The Panel pod gets no ServiceAccount rights.
 - **R3 The gateway decides, the plugin displays.** Allocation rules, placement and resource
   calculations run in Go next to the operator code that enforces them, so the plugin and the operator
   cannot disagree. The plugin maps reason codes to text and renders.
-- **R4 Documented hooks only.** The plugin adds pages, widgets and actions through the plugin system's
-  documented extension points. It does not change the Panel's own forms, tables or dialogs (X-03,
-  X-05, X-06, X-07).
-- **R5 Read-mostly.** The plugin writes only through the endpoints marked as writes in §4.3, and each
-  write belongs to a UI record that says so.
+- **R4 On the Panel's pages, through its hooks.** The plugin adds tabs and widgets to the pages where
+  the question comes up, with the registration hooks of §3. It adds no pages and no navigation group,
+  and it does not change the Panel's own fields, tables or dialogs (X-03, X-05, X-06, X-07).
+- **R5 Display only.** No endpoint of the extension API changes anything, and the gateway gets no new
+  write permission for it, not even for dry runs. Anything that writes needs its own decision first
+  (X-10 to X-12).
 - **R6 Every UI decision has a record.** Each element the plugin adds has a record in §5 with a use
   case and a UI design statement; each element considered and not built has one in §6. A UI change
   without a record, or one that contradicts its record, is not merged: the record changes in the
   same PR.
+- **R7 The display test.** An element is shown only when all three hold: the Panel or its console does
+  not say it already; someone on that page would do something different because of it; the gateway can
+  know it without new write rights. What fails the test goes to §6.
+- **R8 Never break the host page.** The plugin sits on pages admins need. Every tab and widget is a
+  lazily loaded Livewire component of its own, calls the gateway with a 3 s timeout and catches every
+  error, so a slow or broken gateway leaves the Panel's page as it is without the plugin.
 
 ## 3. What the plugin system offers
 
-From the Panel's plugin documentation, <https://pelican.dev/docs/panel/advanced/plugins>, for the
-Panel version the chart deploys (`v1.0.0-rc.4`):
+From the Panel's plugin documentation, <https://pelican.dev/docs/panel/advanced/plugins>, and the
+source of the Panel version the chart deploys (`v1.0.1`):
 
 | What | How | Stability per the docs |
 |---|---|---|
 | Layout | `plugins/<id>/` with `plugin.json` (`id`, `name`, `author`, `category`, `namespace`, `class`, optional `panels`, `panel_version`, `api_version`, `composer_packages`, `update_url`) and `src/` | `plugin.json` schema is stable |
 | Panels | `admin` (admin area), `app` (server list), `server` (client area, `Server` as tenant) | |
 | New pages, resources, widgets | `discoverPages` / `discoverResources` / `discoverWidgets` under `src/Filament/<Panel>/` | discovery is stable |
-| Widgets on existing pages | static hooks, e.g. `Console::registerCustomWidgets(ConsoleWidgetPosition::AboveConsole, …)`, `ListServers::registerCustomHeaderActions(…)`, `…Resource::registerCustomRelations(…)` (`CanModify`, `CanCustomize` traits) | best effort |
+| Tabs on the admin server and node pages | `registerCustomTabs(TabPosition::After, …)` on `EditServer`, `ViewServer`, `EditNode`, `ViewNode` | best effort |
+| Widgets on existing pages | `Console::registerCustomWidgets(ConsoleWidgetPosition::AboveConsole, …)`; `registerCustomHeaderWidgets(…)` on the admin `ListServers` and the server panel's `ListBackups` | best effort |
+| Form components, wizard steps | `registerCustomFormComponents(<key>, …)`, `modifyFormComponent`, `registerCustomSteps` on the server and node pages; an unknown key throws while the page renders | best effort, not used (X-03, X-05) |
+| Tables | `modifyTable` on some resources, but not on the admin server list or a node's allocations | not used (X-07) |
 | Permissions | `Role::registerCustomPermissions`, `Subuser::registerCustomPermissions` | best effort |
 | Settings page | `HasPluginSettings` (`getSettingsForm`, `getSettingsFormData`, `saveSettings`) | stable |
 | Migrations, views, translations, providers, commands | auto-discovered | stable |
 | Install | Admin → Plugins → Import (zip upload or a URL to a zip), Browse (Pelican Hub), or copy into `plugins/` and run `php artisan p:plugin:install`; installs, updates and uninstalls run on the queue worker (§4.6) | |
 | Update | `update_url` points to a JSON feed keyed by Panel version (§4.6) | |
 
-The docs call the plugin system "still in development". Internal services, models and Filament
-internals may change in any Panel release, so the plugin pins `panel_version` and is tested against
-the Panel version the chart deploys (§8, P0).
+The docs name the `CanModify*` and `CanCustomize*` traits in `app/Traits/Filament` as the reference for
+the hooks. They call the plugin system "still in development": hooks are kept working on a best-effort
+basis, and internal services, models and Filament internals may change in any release. So the plugin
+uses few hooks, prefers tabs and widgets over changes to forms, and is tested against the Panel version
+the chart deploys (§8, P0).
 
 ## 4. Architecture
 
@@ -73,10 +90,10 @@ Browser ──► Panel (upstream image)
                     │  HTTPS, node daemon token (Bearer <token id>.<token>)
                     ▼
             gateway  /api/pelican-k8s/v1/*   (new, beside the Wings API)
-                    │  informer caches, server-side dry runs
+                    │  informer caches, read only
                     ▼
-            Kubernetes API: GameServers, GameServerClasses, Nodes, Pods,
-                            Services, PVCs, VolumeSnapshots, Events, MetalLB pools
+            Kubernetes API: GameServers, GameServerClasses, Nodes, Pods, MetalLB pools
+                            with cluster read (§4.5): every namespace's Pods and Services
 ```
 
 ### 4.2 Finding pelican-k8s nodes
@@ -84,59 +101,55 @@ Browser ──► Panel (upstream image)
 The plugin calls `GET /api/pelican-k8s/v1/info` on every Panel node, with that node's daemon token, and
 caches the answer for five minutes. A `200` with a known `apiVersion` marks a pelican-k8s node. A
 `404` marks a node without the extension API (a Docker Wings node, or an older gateway); the plugin
-shows nothing for it and never calls it again within the cache period. All plugin UI is scoped to
-pelican-k8s nodes, so a Panel that manages Docker Wings nodes as well is unaffected (X-03).
+shows nothing for it and never calls it again within the cache period. When a node does not answer, its
+last known result stays and the next try is a minute later, so that a node that is down does not slow
+every page. All plugin UI is scoped to
+pelican-k8s nodes: on a Docker Wings node and its servers the tabs and widgets are hidden.
 
 ### 4.3 Extension API
 
 Routes on the gateway's Panel-facing listener, behind the same node-token check as the Wings routes.
-Responses never contain egg variables, the env Secret, tokens or certificates.
+All of them only read; the check is a `POST` because it takes a list. Responses never contain egg
+variables, the env Secret, tokens or certificates.
 
-| Method and path | Purpose | Write | Phase |
-|---|---|---|---|
-| `GET /info` | versions (gateway, operator, extension API), capabilities, Panel version compatibility, configuration checks | | P0 |
-| `GET /servers` | per server: phase, class, node, process state, reason codes of conditions that are not healthy | | P1 |
-| `GET /servers/{uuid}` | full status: conditions, placement and why, effective resources, ignored Panel settings, endpoints, last exit | | P1 |
-| `GET /servers/{uuid}/events` | recent Kubernetes events of the server's objects, last hour, at most 50 | | P1 |
-| `POST /allocations/check` | `{class, allocations: [{ip, port, server?}]}` → result per allocation (§7) | | P2 |
-| `GET /capacity` | nodes (allocatable, requested by game pods, agent pods, other), shared-address groups | | P3 |
-| `GET /classes` | classes with a derived summary and the number of servers using each | | P4 |
-| `GET /class-rules`, `PUT /class-rules` | rules choosing the class of a new server by egg (§4.5) | `PUT` | P4 |
-| `POST /servers/{uuid}/class?dryRun=true\|false` | preflight, or change `spec.className` | `dryRun=false` | P4 |
-| `GET /servers/{uuid}/snapshots` | `VolumeSnapshot`s of the server's volume | | P5 |
-| `GET /volumes/orphaned`, `DELETE /volumes/orphaned/{name}` | PVCs labelled `pelican-k8s.io/orphaned-at` | `DELETE` | P5 |
+| Method and path | Purpose | Phase |
+|---|---|---|
+| `GET /info` | pelican-k8s version, extension API version, capabilities, setup facts for UI-06 | P0 |
+| `GET /servers` | per server: UUID, the most severe problem (§5.3) and since when; also `GameServer`s the Panel no longer lists | P1 |
+| `GET /servers/{uuid}` | problems, node and why, class, effective resources, pending changes, last exit, last snapshot, endpoints | P1 |
+| `POST /allocations/check` | `{allocations: [{ip, port, server?}]}`, at most 1000 → the ones that cannot work, with the reason (§7) | P2 |
+| `GET /capacity` | room per Kubernetes node, demand of all servers together, shared addresses | P3 |
 
 The API is versioned by path. `/info` lists the capabilities the gateway has, and the plugin hides
 every element whose capability is missing, so a newer plugin works against an older gateway.
 
 The gateway trusts the token holder, which is the Panel. Authorization by Panel user (owner, subuser,
-admin role) happens in the plugin before it calls the gateway (UI-15).
+admin role) happens in the plugin before it calls the gateway (UI-11).
 
 ### 4.4 Refresh and load
 
-The gateway answers from informer caches and does not call the API server per request, except for
-the dry runs in §7. The plugin caches answers for 10 seconds per node and endpoint. Widgets poll every
-15 seconds while their page is open, using Filament polling. No background job runs in the Panel.
+The gateway answers from informer caches and does not call the API server per request. The plugin
+caches answers for 10 seconds per node and endpoint. UI-01 and UI-04 poll every 15 seconds while their
+page is open, using Livewire polling on their own component, so an open edit form is not re-rendered.
+Everything else loads once with the page. No background job runs in the Panel.
 
-### 4.5 Class rules
+### 4.5 Permissions in the cluster
 
-A new server gets its class when the gateway creates its `GameServer`, which happens inside the
-Panel's create call, before the plugin could act (X-05). So rules that choose a class have to be
-applied by the gateway at creation:
+| Phase | What the gateway needs | Has it today |
+|---|---|---|
+| P0, P1 | read `GameServer`s and Pods in the servers namespace, classes, Nodes | yes |
+| P2 | the same, plus MetalLB pools for the pool check | yes, pools with `gateway.metallb.discoverPools` |
+| P2 (ports held by other Services), P3 | read Services and Pods in every namespace | no |
 
-- stored in a ConfigMap `pelican-k8s-class-rules` in the gateway's namespace: a list of
-  `{eggUUID, className}` and an optional fallback; the chart's default class applies when nothing
-  matches
-- applied once, when the `GameServer` is created. The egg UUID is known at that point (it is already
-  the label `pelican-k8s.io/egg-uuid`). Later rule changes do not touch existing servers
-- editable with `kubectl` or GitOps; the plugin only offers editing when the ConfigMap has no Helm or
-  Argo CD ownership labels (UI-11)
+The last row is a chart value, `gateway.clusterRead`, default `false`: reading every pod of the cluster
+is a lot for the component that faces the Panel. Without it, the elements that need it say what they
+cannot check, and everything else works.
 
 ### 4.6 Packaging, distribution and updates
 
 The install and update behaviour below was read from the Panel's source (`app/Models/Plugin.php`,
-`app/Services/Helpers/PluginService.php`, `app/Filament/Admin/Resources/Plugins/`) on its `main`
-branch. P0 checks it against the tag the chart deploys.
+`app/Services/Helpers/PluginService.php`, `app/Filament/Admin/Resources/Plugins/`). The rows on
+`panel_version`, the update feed and crashes were checked against `v1.0.1`; P0 checks the rest.
 
 **Code location.** The plugin lives in this repository under `panel-plugin/pelican-k8s/`, because the
 extension API and the plugin change together.
@@ -146,13 +159,13 @@ extension API and the plugin change together.
 | Panel behaviour | Consequence for the plugin |
 |---|---|
 | Install runs `composer require` in the Panel's base path for the `composer_packages` of every loaded plugin; uninstall runs `composer remove` | No `composer_packages`. They need `composer` and a writable app directory in the container, and change the Panel's own dependencies. The plugin uses only what the Panel ships (Laravel's HTTP client, Filament) |
-| Install and update run the plugin's migrations and its seeder; uninstall resets the migrations | No migrations, no seeder. Nothing the plugin keeps needs a table: the toggles of UI-14 go to `.env`, which the chart keeps on `/pelican-data` |
+| Install and update run the plugin's migrations and its seeder; uninstall resets the migrations | No migrations, no seeder. Nothing the plugin keeps needs a table: the toggles of UI-10 go to `.env`, which the chart keeps on `/pelican-data` |
 | Install and uninstall run `yarn install` and `yarn build` for the whole Panel; for category `plugin` a failed build is only logged | No frontend assets: Filament components and Blade only (§5.1), so the plugin does not depend on that build |
 | Status and load order are written into `plugins/<id>/plugin.json` under `meta`; the chart keeps `plugins/` on `/pelican-data` | Anything that replaces the plugin folder (an update, the chart, §9) has to keep `meta`, or the Panel treats the plugin as not installed |
-| `panel_version` is checked at boot only: a mismatch marks the plugin `incompatible`; install and update check nothing | `panel_version` is the exact Panel version the chart deploys (no caret range across release candidates), and the update feed offers a plugin version only for Panel versions it was tested with |
+| `panel_version` is checked at boot. A mismatch marks the plugin `incompatible`; once it matches again the plugin is `disabled`, and an admin has to enable it by hand | `panel_version` is a caret range from the tested version (`^1.0.1`). An exact version would switch the plugin off at every Panel patch release until someone enables it again |
 | `api_version` above the Panel's supported version marks the plugin `incompatible` | `api_version: 1` |
 | `panels` limits which Filament panels load the plugin | `panels: ["admin", "server"]` |
-| A plugin that throws while booting is marked `crashed`; `PANEL_PLUGIN_SAFE_MODE=true` boots the Panel without any plugin | docs/operations.md names both for a Panel that fails after installing or updating the plugin |
+| A plugin that throws while booting is marked `crashed` and skipped; an error after boot breaks the page it happened on. `PANEL_PLUGIN_SAFE_MODE=true` boots the Panel without any plugin | R8 for errors after boot. docs/operations.md names both for a Panel that fails after installing or updating the plugin |
 
 **Package.** Each release attaches `pelican-k8s-panel-plugin-<version>.zip` and its SHA-256. The zip
 holds the folder `pelican-k8s/` with `plugin.json` (without `meta`), `src/`, `lang/` and
@@ -173,25 +186,24 @@ The official plugin repository (`pelican/plugins`) accepts no new plugins, so it
 
 **Update feed.** `plugin.json` sets `update_url` to
 `https://github.com/Claiyc/pelican-k8s/releases/latest/download/panel-plugin-update.json`. The Panel
-fetches it (5 s timeout, cached for 10 minutes), takes the entry whose key is its exact version, falls
-back to the key `"*"`, and offers the update when `version_compare` finds the entry's `version`
-newer than the installed one. The release workflow generates the feed from the compatibility matrix
-in docs/compatibility.md, one key per tested Panel version and no `"*"`:
+fetches it (5 s timeout, cached for 10 minutes, redirects followed), takes the entry whose key is its
+exact version without a leading `v`, falls back to the key `"*"`, and offers the update when
+`version_compare` finds the entry's `version` newer than the installed one. The release workflow writes
+the feed with one entry under `"*"`, the current release:
 
 ```json
 {
-  "v1.0.0-rc.4": {
-    "version": "2.5.0",
-    "download_url": "https://github.com/Claiyc/pelican-k8s/releases/download/v2.5.0/pelican-k8s-panel-plugin-2.5.0.zip",
+  "*": {
+    "version": "2.8.0",
+    "download_url": "https://github.com/Claiyc/pelican-k8s/releases/download/v2.8.0/pelican-k8s-panel-plugin-2.8.0.zip",
     "sha256": "<64 hex digits>"
   }
 }
 ```
 
-A Panel version without a key is offered no update, which is correct: the Panel would install it and
-mark it `incompatible` at the next boot. The key format (with or without the leading `v`, as the Panel
-reports `config('app.version')`) and whether the Panel's HTTP client follows the `latest/download`
-redirect are checked in P0.
+When a release raises the lower bound of `panel_version`, the feed gets an exact key for each older
+Panel version still in use, naming the last plugin version that runs on it. Without that key such a
+Panel would install the new version and mark it `incompatible` at the next boot.
 
 **Plugin and gateway versions drift.** An admin updates the plugin in the Panel independently of the
 cluster. A plugin newer than its gateway hides what the gateway's `/info` capabilities do not list
@@ -199,351 +211,292 @@ cluster. A plugin newer than its gateway hides what the gateway's `/info` capabi
 
 ### 4.7 Gateway unreachable
 
-When a pelican-k8s node does not answer, admin pages show one Filament warning per node ("The
-pelican-k8s gateway for node X did not answer: <error>") in place of their content. User-facing
-widgets show nothing: the Panel's own node-offline handling already tells users.
+The admin tabs show one line in place of their content ("The pelican-k8s gateway did not answer:
+<error>"). UI-01, UI-02 and UI-05 show nothing: the Panel's own node-offline handling already says it.
 
 ## 5. UI decisions
 
 ### 5.1 Principles all records follow
 
 - **Quiet when healthy.** Elements that report problems show nothing when there is no problem. No
-  green "all good" badges in the user's view.
+  green "all good" badges.
 - **Every message names who can act.** A message says what happens, whether it resolves by itself and,
   if not, who can fix it: "you" (only for things a user can change) or "an administrator".
 - **Severity has one meaning everywhere.** Danger (red): the server cannot work until someone acts.
-  Warning (yellow): it waits or may not start, and may resolve by itself. Info (grey): something
+  Warning (yellow): it waits, or something will be lost, and it may resolve by itself. Info (grey):
   worth knowing, nothing is wrong.
 - **Users never see cluster internals.** No node, pod, namespace or class names in the server panel.
-  Admin views show them.
-- **Native Filament components only.** Sections, infolists, tables, badges, modals, notifications; no
-  custom JavaScript, so the plugin follows the Panel's theme and dark mode.
-- **Read-only unless the record says otherwise.** Every action that writes is named in its record,
-  confirms before writing and states whether it can be undone.
+- **Native Filament components only.** Sections, infolists, tables, badges; no custom JavaScript, so
+  the plugin follows the Panel's theme and dark mode.
 
 ### 5.2 Record format
 
 Each record states:
 
-- **Where**: panel, page and position
-- **Who**: audience and permission (UI-15)
+- **Where**: page and position
+- **Who**: audience and permission (UI-11)
 - **Use case**: the situation it serves
-- **UI design statement**: what the element shows and does, and what it deliberately does not
+- **UI design statement**: what the element shows, and what it deliberately does not
 - **States**: what it shows for each condition it can be in
-- **Data**: the endpoint it reads or writes
+- **Data**: where the information comes from
 - **Phase**
 
-### 5.3 Server panel (users)
+### 5.3 Problem catalog
+
+UI-01, UI-04 and UI-05 show the same problems. The gateway derives them from the `GameServer`'s
+conditions and sends a code, a severity and the time since when; the plugin holds the texts. A
+condition that is not in this table is no problem and appears only among the raw conditions of UI-04.
+A suspended server has no problems: it is off on purpose, and its class may run no agent for it
+(`suspendScalesToZero`).
+
+| Problem | From | Shown after | Admin | User text (UI-01) |
+|---|---|---|---|---|
+| No room | `GamePodReady` `Unschedulable` | 1 min | warning, with the scheduler's message | "Your server is waiting for free capacity and starts on its own once there is some. If this lasts, contact an administrator." |
+| Image cannot be pulled | `GamePodReady` `ImagePullFailed` (new, see below) | at once | danger, with the image and the registry's message | "The server's Docker image cannot be downloaded. Check the image on the Startup page or contact an administrator." |
+| Storage not ready | `GamePodReady` `WaitingForVolume`, `VolumeReady` false | 5 min | warning | "Your server is waiting for its storage. If this lasts, contact an administrator." |
+| Start hangs | `GamePodReady` `Starting`, `ShimNotAttached` | 5 min | warning | "The start takes longer than usual. If this lasts, contact an administrator." |
+| Agent not running | `AgentReady` false | 3 min | danger | "Console, files and backups are unavailable. An administrator needs to look at this." |
+| Address cannot work, server does not start | `ExposureReady` `PortOutOfRange` | at once | danger | "Your server cannot start because its address is not usable. An administrator needs to change it." |
+| Address does not work, server runs | `ExposureReady` `AllocationIPNotOnNode`, `AddressMismatch`, `ServiceError`, `Pending` | at once, `Pending` after 2 min | danger | "Players cannot connect: the server's address does not work. An administrator needs to look at this." |
+| Node lost | `NodeLost` true | at once | danger | "The machine your server runs on does not respond. An administrator needs to look at this." |
+| Moving to its address's node | `RecreatePending` `SharedIPNodeMismatch`, `SharedIPPortsOutdated` | at once | info | "Your server is being restarted to keep its address reachable." |
+| Out of memory | `status.process.lastExit.oomKilled`, while the process is offline and nothing started it since | at once | warning | "The server stopped because it ran out of memory." |
+| RuntimeClass missing | `RuntimeClassReady` false, while the process is offline | at once | danger | "Your server cannot start. An administrator needs to look at this." |
+
+Deliberately not problems:
+
+- `RecreatePending` with `TemplateChanged`, `AgentTemplateChanged`, `ResizeNeedsRecreate`,
+  `RestartRequested` or `TransportChanged`, and `ResizePending`: every chart upgrade sets the first two
+  on every running server. As problems they would put a banner in front of every user and fill UI-05
+  after each upgrade. UI-04 shows them as "applies at the next stop".
+- `DiskShrinkRefused`: the server works, and only an admin can change the setting. UI-04 shows it.
+- `Installed` false with `Failed`: the Panel shows a failed install itself.
+- `AgentRelocating`: while it delays a start, `GamePodReady` says so.
+
+Two things the implementation has to get right:
+
+- **Since when.** `lastTransitionTime` moves only when a condition's status changes, not its reason. A
+  stopped server already has `GamePodReady` false (`NotRequested`), so the time would count from the
+  last stop, not from the start that is waiting. The gateway counts from the pod's creation, or keeps
+  the time it first saw the reason.
+- **Image pulls.** An image that cannot be pulled reads `Starting` today, for as long as it lasts, and
+  the console says "Pulling the image and starting the game container...". The operator gets a reason
+  `ImagePullFailed` (from the container's `ErrImagePull` and `ImagePullBackOff`) and a console line for
+  it. This helps `kubectl` users and Panels without the plugin too, so it is a change of its own and
+  comes before P1.
+
+### 5.4 Server panel (users)
 
 #### UI-01 Status banner
 
 - **Where**: server panel, console page, `ConsoleWidgetPosition::AboveConsole`.
 - **Who**: everyone who can open the server's console; no extra permission. Can be switched off in
-  UI-14.
-- **Use case**: a user presses Start and the Panel shows "starting" for minutes, because the game pod
-  is `Pending`: no node has 8 GiB of memory free. Today the user sees nothing, retries, and opens a
-  ticket. Other cases: the server was stopped because it ran out of memory (`lastExit.oomKilled`), the
-  server will restart on another node once it is offline (`RecreatePending`), the disk cannot shrink
-  (`DiskShrinkRefused`), the allocation port cannot be exposed (`PortOutOfRange`).
-- **UI design statement**: a single Filament section with one sentence saying what is happening and an
-  optional second sentence starting with "What you can do:" or "An administrator needs to". Colour by
-  severity (§5.1). Text comes from a fixed translation catalog keyed by reason code; raw Kubernetes
-  messages are never shown. No buttons, no links, no details toggle. Shown only while a reason in the
-  catalog is active; a healthy server shows nothing. With several active reasons, the most severe one
-  is shown.
-- **States**: healthy → hidden; reason active → banner; reason not in the catalog → hidden (admins
-  see it in UI-05); gateway unreachable or capability missing → hidden.
+  UI-10.
+- **Use case**: the server runs, but nobody can connect, because its address does not work: the console
+  looks healthy and the user searches the fault in the game. Or a start hangs: the console prints each
+  step it waits for once ("The game pod cannot be scheduled yet: 0/3 nodes are available ..."), which
+  scrolls away, is written for people who know Kubernetes, and does not say whether to wait or to ask.
+- **UI design statement**: one Filament section with the user text of the most severe problem in the
+  catalog, coloured by severity. No buttons, no links, no details, no Kubernetes messages. It does not
+  repeat start progress: that is the console's job, hence the delays in the catalog.
+- **States**: no problem → hidden; server suspended or installing → hidden (the Panel says so);
+  gateway unreachable or capability missing → hidden.
 - **Data**: `GET /servers/{uuid}`.
 - **Phase**: P1.
 
 #### UI-02 Connect address
 
 - **Where**: server panel, console page, `ConsoleWidgetPosition::AboveConsole`, below UI-01.
-- **Who**: as UI-01. Can be switched off in UI-14.
-- **Use case**: a class uses a cloud load balancer that assigns its own address or a hostname
-  (`ipAnnotation` empty). The Panel shows the allocation IP the admin entered, which is not where
-  players connect. `status.endpoints` holds the address that works.
+- **Who**: as UI-01. Can be switched off in UI-10.
+- **Use case**: a cloud load balancer assigns its own address or hostname. The Panel shows the
+  allocation IP the admin entered, which is not where players connect.
 - **UI design statement**: one info line "Players connect to `203.0.113.7:25565`" with Filament's copy
-  action on the address. Shown only when an endpoint differs from the allocation IP and port the Panel
-  shows; otherwise hidden. No editing; writing the address into the allocation's alias is an admin
-  choice outside the plugin.
-- **States**: endpoints equal the allocation → hidden; no endpoint yet → hidden; gateway unreachable →
-  hidden.
-- **Data**: `GET /servers/{uuid}`.
+  action. Only for the primary allocation of a server in a `LoadBalancer` class, and only when none of
+  its endpoints has the allocation's IP. With `NodePort` and `HostPort`, `status.endpoints` lists every
+  address in the class's `externalIPs`, also those that do not reach this server, so it is not shown
+  there.
+- **States**: the allocation has an alias → hidden (the admin already chose what users see); no endpoint
+  yet → hidden; gateway unreachable → hidden.
+- **Data**: `GET /servers/{uuid}`; alias from the Panel database.
 - **Phase**: P2.
 
-### 5.4 Admin panel
+#### UI-03 Local backup warning
 
-All admin pages sit in a navigation group "Kubernetes" in the admin panel. With more than one
-pelican-k8s node, every page has a node filter, defaulting to all.
+- **Where**: server panel, Backups page, above the list (`ListBackups::registerCustomHeaderWidgets`).
+- **Who**: everyone who can open the Backups page. Can be switched off in UI-10.
+- **Use case**: the Panel's local backups (backup host type `wings`) lie on the agent pod's scratch
+  volume. They are lost when that pod is recreated, which a pelican-k8s upgrade does, or moves to
+  another node, which any start can do. The Panel goes on listing them as successful, and the user
+  finds out when they need one.
+- **UI design statement**: one warning: "Backups of this server are stored temporarily and can
+  disappear, for example during maintenance. Download the ones you want to keep." No statement about
+  single backups: the plugin cannot tell yet which are gone (§9).
+- **States**: the server has a local backup, or its next one would be local → shown; only S3 → hidden.
+- **Data**: the Panel database (`backups`, `backup_hosts`); from the gateway only the detection of §4.2.
+- **Phase**: P0.
 
-#### UI-03 Overview
+### 5.5 Admin panel
 
-- **Where**: admin panel, page Kubernetes → Overview, first in the group.
-- **Who**: admins with "View Kubernetes".
-- **Use case**: an admin wants to know whether the pelican-k8s side is healthy and set up in a way that
-  will work, before users find out: versions, whether the Panel version is supported, and
-  configuration that will fail later. Examples: the Panel's client allocation port range lies outside
-  the NodePort range of a NodePort class; LoadBalancer Services have had no address for more than two
-  minutes; neither MetalLB pool discovery nor `externalIPs` is set, so allocation IPs cannot be checked.
-- **UI design statement**: one section per pelican-k8s node with an infolist (Panel node name,
-  gateway, operator and extension API versions, Panel version with "supported" or "not in the
-  compatibility matrix", Kubernetes nodes ready / total, servers running / total). Below it a list of
-  configuration checks, each a badge (OK, warning, danger) with one sentence and, for anything not OK,
-  one sentence on how to fix it and a link to the matching section of the docs. No actions on this
-  page.
-- **States**: all checks OK → the list shows them collapsed into "All N checks passed"; gateway
-  unreachable → §4.7.
-- **Data**: `GET /info`.
-- **Phase**: P0 (versions), P2 (allocation checks), later checks with their phases.
+#### UI-04 Kubernetes tab on a server
 
-#### UI-04 Servers
+- **Where**: admin panel, a server's edit and view page, last tab, "Kubernetes".
+- **Who**: admins with "View Kubernetes" who can open the page.
+- **Use case**: an admin gets a ticket "my server won't start". They open the server in the Panel, as
+  always, and need to know why it is in its state and what to change.
+- **UI design statement**: an infolist, in this order, each part hidden when it has nothing to say:
+  1. *Problems*: from the catalog, with the Kubernetes message and one sentence on the fix, linking to
+     the matching section of the docs.
+  2. *Where it runs*: Kubernetes node, and what binds it there, as one sentence ("Shares 10.0.0.5 with
+     3 servers and runs where that address is announced", "192.168.1.20 belongs to node-c"). The class
+     name.
+  3. *What it gets*: a table with memory, CPU and disk: Panel value, limit, reserved on the node while
+     running. Disk: volume size, and `DiskShrinkRefused` as a sentence.
+  4. *Waiting for the next stop*: changes that are saved but not applied (`RecreatePending`,
+     `ResizePending`).
+  5. *No effect here*: Panel settings the server has that Kubernetes ignores: swap, IO weight, CPU
+     pinning, mounts. The OOM killer setting is not listed: the Panel's default is the ignored value,
+     so the line would appear on nearly every server.
+  6. *Last exit*: code, time, out of memory. *Last volume snapshot*: time, when the class has a
+     schedule.
+  7. *Conditions*: the raw list (type, status, reason, message), collapsed.
+- **States**: no `GameServer` → "This server does not exist on the cluster" with the resync interval;
+  gateway unreachable → §4.7; Docker Wings node → no tab.
+- **Data**: `GET /servers/{uuid}`; settings and mounts from the Panel database.
+- **Phase**: P1.
 
-- **Where**: admin panel, page Kubernetes → Servers.
-- **Who**: admins with "View Kubernetes".
-- **Use case**: an admin gets a ticket "my server won't start" or wants to see every server that has a
-  problem right now, with the Kubernetes reason, without opening `kubectl`.
-- **UI design statement**: a Filament table, one row per server on pelican-k8s nodes: Panel name (links
-  to the Panel's own server edit page), owner, phase badge, process state, class, Kubernetes node,
-  problem (the most severe active reason as a badge with its short text, empty when healthy). Default
-  sort: problems first, then name. Filters: has problem, phase, class, node. Clicking a row opens UI-05.
-  No row actions and no bulk actions; this page only finds servers.
-- **States**: no servers → Filament empty state "No servers on pelican-k8s nodes"; gateway
-  unreachable → §4.7.
+#### UI-05 Servers with problems
+
+- **Where**: admin panel, server list, above the table (`ListServers::registerCustomHeaderWidgets`).
+- **Who**: admins with "View Kubernetes"; only servers on nodes they can access.
+- **Use case**: an admin wants to know which servers have a problem before the tickets arrive, for
+  example after a node went down.
+- **UI design statement**: a small table: server (links to UI-04), problem, since when. Sorted by
+  severity, then age; ten rows, then "and N more". No filters, no columns that the server list below
+  already has.
+- **States**: no problems → hidden; gateway unreachable → hidden.
 - **Data**: `GET /servers`.
 - **Phase**: P1.
 
-#### UI-05 Server details
+#### UI-06 Kubernetes tab on a node: setup
 
-- **Where**: admin panel, page Kubernetes → Servers → a server.
-- **Who**: admins with "View Kubernetes".
-- **Use case**: the admin found a server in UI-04 or has its name from a ticket and needs to know why it
-  is in its state and what to change: is it waiting for capacity, is it pinned to a node by its
-  shared IP, its allocation IP or its node-local volume, what does it reserve on the node, which Panel
-  settings have no effect on it.
-- **UI design statement**: an infolist with sections in this order:
-  1. *Status*: phase and a table of conditions (type, status, reason, message, since); unhealthy ones
-     first and coloured by severity.
-  2. *Placement*: game pod node, agent pod node, and each constraint that binds the server to a node
-     as one sentence ("Shares 10.0.0.5 with 3 servers under `Local`: runs on node-b", "Volume is
-     node-local on node-a", "Allocation IP 192.168.1.20 belongs to node-c").
-  3. *Resources*: a table with the Panel value, the limit and the request for memory, CPU and disk
-     (PVC size with overhead), and one sentence "Reserves X MiB memory and Y CPU on its node while
-     running; Z while stopped".
-  4. *Ignored Panel settings*: only those with a non-default value (`swap`, `io_weight`, `threads`,
-     OOM killer disabled), each with "has no effect on Kubernetes"; hidden when none are set.
-  5. *Endpoints*: the addresses players use.
-  6. *Recent events*: the last events, newest first, collapsed by default.
-  7. *Snapshots* (P5): name, created, size, ready; list only (X-08).
-  Header actions: "Open in Panel" (the Panel's own server edit page) and "Change class" (UI-12).
-- **States**: server unknown to the gateway → "This server has no GameServer object" with the Panel
-  node it is on; gateway unreachable → §4.7.
-- **Data**: `GET /servers/{uuid}`, `GET /servers/{uuid}/events`, `GET /servers/{uuid}/snapshots`.
-- **Phase**: P1 (sections 1 to 6), P5 (section 7).
+- **Where**: admin panel, a node's edit and view page, last tab, "Kubernetes", first section.
+- **Who**: admins with "View Kubernetes" who can open the page.
+- **Use case**: an admin has set up pelican-k8s, or changed it, and wants to know what will fail later.
+  The Panel's own node overview cannot say: it shows the advertised Wings version, and the CPU count
+  and kernel of the one machine the gateway runs on.
+- **UI design statement**: one line with the pelican-k8s version and Kubernetes nodes ready / total.
+  Below it the findings, each one sentence on what is wrong and one on the fix, with a link to the docs:
+  - backups of this node are stored locally (UI-03), unless it has an S3 backup host
+  - the default class is `LoadBalancer`, but neither `externalIPs` nor MetalLB pool discovery is set, so
+    the Panel offers node addresses for allocations
+  - the port range in which users may create allocations lies outside the NodePort range of a `NodePort`
+    default class
+  - Panel mounts are assigned to this node; they have no effect
+  - servers that exist on the cluster but no longer in the Panel (`Orphaned`), with their names: they
+    keep their volume and their address, and nothing in the Panel shows them
+  - the plugin is newer than the gateway, and which elements are hidden because of it
+- **States**: no findings → only the first line; gateway unreachable → §4.7.
+- **Data**: `GET /info`, `GET /servers`; backup hosts, mounts and the port range from the Panel.
+- **Phase**: P0 (backups, addresses, port range, mounts, versions), P1 (orphaned servers).
 
-#### UI-06 Allocations
+#### UI-07 Kubernetes tab on a node: allocations that cannot work
 
-- **Where**: admin panel, page Kubernetes → Allocations.
-- **Who**: admins with "View Kubernetes".
-- **Use case**: the Panel accepts any IP and port as an allocation, but on pelican-k8s whether it works
-  depends on the exposure mode of the class of the server that uses it, and on the cluster: a NodePort
-  class needs ports in the NodePort range that no other Service holds, a HostPort class needs the port
-  free on the node, a LoadBalancer class needs an address the load balancer can announce, and under
-  `Local` the IP picks the node. Today a wrong allocation shows up as a server in `Error` or `Pending`.
-  The admin wants to see every allocation that will not work, or will only work with conditions, and
-  also to ask "could I use these free allocations for my NodePort class?".
-- **UI design statement**: a Filament table of every allocation on pelican-k8s nodes: IP, port, alias,
-  server (Panel name, or "free"), class it was checked against, result badge (OK, warning, danger, not
-  checked), and the message of the most severe result. A header select "Check free allocations
-  against" chooses the class used for free allocations (default: the class a new server would get
-  from UI-11's fallback, else the chart's default class); assigned allocations are always checked
-  against their server's class. Default filter: "problems only". Header action: "Add allocations"
-  (UI-07). No row actions: the Panel's own node pages remain the place to edit and delete allocations,
-  and each row links there.
-- **States**: no problems → empty state "All N allocations are usable" with a button to clear the
-  filter; a check that cannot run (for example no pool information for LoadBalancer) → "not checked"
-  with the reason; gateway unreachable → §4.7.
-- **Data**: the plugin reads allocations from the Panel database and sends them in batches to
-  `POST /allocations/check`.
+- **Where**: the tab of UI-06, second section.
+- **Who**: as UI-06.
+- **Use case**: the Panel accepts any IP and port as an allocation. Whether it works depends on the
+  exposure mode of the class and on the cluster, and today a wrong one shows only once a server that
+  uses it fails. The admin wants to find them while they are still free.
+- **UI design statement**: a table with only the allocations that fail a check of §7: address, server or
+  "free", reason. Assigned allocations are checked against their server's class, free ones against the
+  default class, which every new server gets; a sentence above the table says so. The table fixes
+  nothing: the Panel's own allocation list is on the same page.
+- **States**: none fail → the section is hidden; a check that cannot run → one line naming what is
+  missing (for example MetalLB pool discovery); gateway unreachable → §4.7.
+- **Data**: allocations from the Panel database, `POST /allocations/check`.
 - **Phase**: P2.
 
-#### UI-07 Add allocations
+#### UI-08 Kubernetes tab on a node: room
 
-- **Where**: admin panel, header action on UI-06, opening a modal.
-- **Who**: admins with "View Kubernetes" who may also create allocations on the node in the Panel.
-- **Use case**: an admin adds ports for a NodePort class and wants to know before saving that 25565 is
-  outside the range and 30080 is taken by another Service; or adds addresses for a shared IP and wants
-  to see that the node behind it is already full.
-- **UI design statement**: a modal form: node, class to check against, IP (a select fed by
-  `/api/system/ips`, each option labelled with the Kubernetes node it belongs to and that node's free
-  memory, or with the MetalLB pool it comes from), ports (the same syntax as the Panel: `25565`,
-  `25565,25570`, `25565-25600`, at most 1000 ports), optional alias. After each change the modal
-  checks the ports and lists them grouped by result, errors first. "Create" creates only ports without
-  a danger result; a checkbox "Also create ports with warnings" includes warnings. A notification
-  reports how many were created and how many were skipped. The allocations are created in the Panel's
-  database exactly as the Panel's own form creates them; the plugin writes nothing to the cluster here.
-- **States**: checking → Filament loading indicator on the list; gateway unreachable → the form shows
-  §4.7's warning and "Create" is disabled.
-- **Data**: `GET /api/system/ips`, `POST /allocations/check`; writes Panel allocations.
-- **Phase**: P2.
-
-#### UI-08 Capacity: nodes
-
-- **Where**: admin panel, page Kubernetes → Capacity, tab "Nodes".
-- **Who**: admins with "View Kubernetes".
-- **Use case**: an admin wants to know which Kubernetes nodes have room for another server, why a
-  server is `Pending`, and which allocation IPs place servers on which node, so that new allocations
-  and servers go where they fit.
-- **UI design statement**: a table, one row per Kubernetes node: name, ready, addresses, allocatable
-  memory and CPU, requested by game pods, by agent pods and by everything else, free, running servers,
-  allocation IPs that pin servers to it. Free memory and CPU are coloured: danger below the request of
-  the largest server that could start there, warning below twice that. Expanding a row lists the
-  servers on the node with their requests. Read-only.
-- **States**: gateway unreachable → §4.7.
+- **Where**: the tab of UI-06, third section.
+- **Who**: as UI-06.
+- **Use case**: an admin wants to add a server and asks whether it fits. The Panel's node overview adds
+  up the memory of all Kubernetes nodes, which hides that 12 GiB free on three nodes do not hold one
+  12 GiB server. And stopped servers reserve nothing, so a cluster can look empty at noon and be too
+  small in the evening.
+- **UI design statement**: two sentences: "The largest server that fits now has 12 GiB of memory." and
+  "With all servers on, they reserve 96 of 64 GiB." (a warning above 100 %). Below them a table, one row
+  per Kubernetes node: name, ready, free and total memory, free and total CPU, running servers. No
+  charts, no split by kind of pod: cluster monitoring does that better.
+- **States**: no `gateway.clusterRead` → only the second sentence, with a hint on how to enable the
+  rest; gateway unreachable → §4.7.
 - **Data**: `GET /capacity`.
 - **Phase**: P3.
 
-#### UI-09 Capacity: shared addresses
+#### UI-09 Kubernetes tab on a node: shared addresses
 
-- **Where**: admin panel, page Kubernetes → Capacity, tab "Shared addresses".
-- **Who**: admins with "View Kubernetes".
+- **Where**: the tab of UI-06, fourth section.
+- **Who**: as UI-06.
 - **Use case**: under `LoadBalancer` with `Local` and a sharing annotation, all servers on one IP run
   on one node, and the one that does not fit stays `Pending` ([classes.md, "Planning addresses under
-  Local"](docs/classes.md#planning-addresses-under-local)). The admin needs to see, per IP, whether
-  the servers on it fit together, before starting all of them on a busy evening.
-- **UI design statement**: a table, one row per allocation IP used by more than one server under these
-  conditions: IP, the node it is announced from, servers (running / total), memory and CPU the servers
-  request when all run, free on that node, verdict "fits" or "X MiB short" (danger). Expanding a row
-  lists the servers. A link per row opens UI-06 filtered to that IP. The page suggests nothing and
-  moves nothing: allocations remain the admin's choice (classes.md).
-- **States**: no shared addresses → empty state explaining when the tab has content; gateway
-  unreachable → §4.7.
+  Local"](docs/classes.md#planning-addresses-under-local)). The admin needs to see it before starting
+  all of them on a busy evening.
+- **UI design statement**: a table, one row per IP whose servers do not fit on one node together:
+  address, servers, memory they reserve together, the size of the largest node, by how much it is
+  short. The rows expand to the servers. It suggests no moves: allocations remain the admin's choice
+  (classes.md).
+- **States**: every group fits → the section is hidden; gateway unreachable → §4.7.
 - **Data**: `GET /capacity`.
 - **Phase**: P3.
 
-#### UI-10 Classes
+### 5.6 Plugin settings and permissions
 
-- **Where**: admin panel, page Kubernetes → Classes.
-- **Who**: admins with "View Kubernetes".
-- **Use case**: an admin chooses a class for a server (UI-12) or writes class rules (UI-11) and needs to
-  know what each class means without reading its YAML: exposure mode and traffic policy, storage,
-  how requests follow from Panel limits.
-- **UI design statement**: a table, one row per class: name, default badge, servers using it, exposure
-  mode and traffic policy, storage class, memory request %, CPU request %, managed by (Helm, Argo CD,
-  or none, from ownership labels). A row opens a read-only infolist with the class grouped as in
-  [docs/classes.md](docs/classes.md), and under each group one generated sentence on what it means for
-  players and admins ("Game servers see a node's address for every player, so IP bans affect everyone
-  behind that node"). No edit, create or delete actions (X-01).
-- **States**: gateway unreachable → §4.7.
-- **Data**: `GET /classes`.
-- **Phase**: P4.
-
-#### UI-11 Class rules
-
-- **Where**: admin panel, page Kubernetes → Classes, section "Class for new servers" above the table.
-- **Who**: viewing: "View Kubernetes"; editing: "Manage Kubernetes classes".
-- **Use case**: an admin runs Minecraft servers on a class with more memory overhead and SSD storage,
-  and everything else on the default class. Today every new server gets the chart's default class and
-  the admin has to change it afterwards, after its volume was already created on the default class's
-  storage.
-- **UI design statement**: a table of rules: egg (name from the Panel, with its UUID), class. Below it
-  the fallback: "Every other egg: <class>". Actions "Add rule", "Edit", "Delete" and a "Save" that
-  writes the whole list at once. A sentence above the table: "Applies when a server is created.
-  Existing servers keep their class." When the ConfigMap is managed by Helm or Argo CD, the section is
-  read-only with a badge naming the manager and a sentence on where to change it.
-- **States**: no rules → only the fallback line and "Add rule"; gateway unreachable → §4.7.
-- **Data**: `GET /class-rules`, `PUT /class-rules` (write; replaces the ConfigMap's rule list; undone by
-  editing again).
-- **Phase**: P4.
-
-#### UI-12 Change class
-
-- **Where**: admin panel, header action "Change class" on UI-05, opening a modal.
-- **Who**: admins with "Manage Kubernetes classes".
-- **Use case**: an admin moves a server to another class, for example from a LoadBalancer class to a
-  NodePort class. Its allocation port 25565 is outside the NodePort range, so the server would go to
-  `Error`. The admin needs to know that, and when the change takes effect, before making it.
-- **UI design statement**: a modal with a class select. Choosing a class runs a preflight and lists:
-  allocation results against the new class (§7), what changes (exposure mode, traffic policy,
-  resources: old and new request and limit), what does not change (the volume keeps its storage
-  class; "storage class differs" is a warning), and when it applies ("next start" for a stopped
-  server, "after the process is offline" for a running one). "Change class" is disabled while the
-  preflight has a danger result. Confirm text: "The server's pods are recreated with the new class.
-  You can change the class back the same way."
-- **States**: preflight running → loading indicator; gateway unreachable → disabled with §4.7's
-  message.
-- **Data**: `POST /servers/{uuid}/class?dryRun=true`, then `dryRun=false` (write; sets
-  `spec.className`).
-- **Phase**: P4.
-
-#### UI-13 Orphaned volumes
-
-- **Where**: admin panel, page Kubernetes → Volumes.
-- **Who**: viewing: "View Kubernetes"; deleting: "Delete Kubernetes volumes".
-- **Use case**: with `deletionPolicy: Retain`, deleting a server leaves its PVC. Over months these add
-  up to storage nobody sees in the Panel. The admin wants to see them, know which server they belonged
-  to, and delete the ones no longer needed.
-- **UI design statement**: a table of PVCs labelled `pelican-k8s.io/orphaned-at`: name, server (the
-  Panel name recorded on the volume, and its UUID), size, storage class, orphaned at, age. Row action
-  "Delete" with a confirmation that names the PVC and says "This deletes the volume and its data. It
-  cannot be undone." No bulk delete.
-- **States**: none → empty state explaining when volumes appear here; gateway unreachable → §4.7.
-- **Data**: `GET /volumes/orphaned`, `DELETE /volumes/orphaned/{name}` (write; irreversible).
-- **Phase**: P5.
-
-### 5.5 Plugin settings and permissions
-
-#### UI-14 Plugin settings
+#### UI-10 Plugin settings
 
 - **Where**: the plugin's settings page (`HasPluginSettings`), opened from the Panel's plugin list.
 - **Who**: admins who may manage plugins.
 - **Use case**: an admin installs the plugin and wants to confirm it found the pelican-k8s nodes, and
-  decide whether users see Kubernetes status at all (some hosters prefer that users only see the
-  Panel's own state).
-- **UI design statement**: a read-only list of Panel nodes with "pelican-k8s" or "not pelican-k8s",
-  gateway version and extension API version; a "Detect again" button that clears the cache of §4.2.
-  Two toggles: "Show the status banner to users" (UI-01, default on), "Show the connect address to
-  users" (UI-02, default on). Nothing else: everything else comes from the cluster.
+  decide what users see (some hosters prefer that users only see the Panel's own state).
+- **UI design statement**: a read-only list of Panel nodes with "pelican-k8s" and its version, or "not
+  pelican-k8s". Three toggles, all on by default: status banner (UI-01), connect address (UI-02), local
+  backup warning (UI-03). Nothing else: everything else comes from the cluster.
 - **States**: no pelican-k8s node found → a warning explaining what detection calls and linking to the
   install docs.
 - **Data**: `GET /info` per node; the toggles are stored in `.env` (§4.6).
 - **Phase**: P0.
 
-#### UI-15 Permissions
+#### UI-11 Permission
 
 - **Where**: the Panel's role editor (admin roles) via `Role::registerCustomPermissions`.
 - **Who**: admins who edit roles.
-- **Use case**: a hoster's support staff should see why servers fail (UI-03 to UI-10) without being
-  able to change classes or delete volumes.
-- **UI design statement**: three permissions in a group "Kubernetes": "View Kubernetes" (all read-only
-  admin pages), "Manage Kubernetes classes" (UI-11 editing, UI-12), "Delete Kubernetes volumes"
-  (UI-13). UI-07 needs "View Kubernetes" plus the Panel's own permission to create allocations. Root
-  admins have all. No subuser permission: UI-01 and UI-02 follow console access and contain nothing a
-  user of the server should not see.
+- **Use case**: a hoster's support staff should see why servers fail, others should not see the cluster.
+- **UI design statement**: one permission, "View Kubernetes", for UI-04 to UI-09, on top of the Panel's
+  own permission for the page. Root admins have it. No subuser permission: UI-01 to UI-03 follow the
+  access to their page and contain nothing a user of the server should not see.
 - **Phase**: P0.
 
 ## 6. Rejected and deferred UI decisions
 
-#### X-01 Class editor (rejected)
+#### X-01 Class editor and class page (rejected)
 
-- **Use case**: an admin wants to tune a class (overheads, snapshot schedule, egress) from the Panel.
+- **Use case**: an admin wants to tune or look up a class (overheads, snapshot schedule, egress).
 - **Why not**: a class controls egress CIDRs, `network.enabled`, `install.runAsRoot`, seccomp and
   storage. Editing classes from the Panel turns a compromised Panel admin account into weakened
-  cluster security policy. Classes are cluster-scoped and often applied by GitOps, which would revert
-  Panel edits. UI-10 shows classes; changing them stays with `kubectl`, Helm or GitOps.
+  cluster security policy, and GitOps would revert the edits. A read-only page repeats YAML to the
+  people who wrote it, with generated sentences that have to stay in step with classes.md. UI-04 shows
+  what the class means for a server.
 
 #### X-02 Request and limit fields per server (rejected)
 
 - **Use case**: an admin wants one server to reserve more CPU than its class gives.
 - **Why not**: per-server overrides undermine classes as policy, and using them well needs knowledge of
-  the scheduler. A different need is a different class. UI-05 shows the effective values instead.
+  the scheduler. A different need is a different class. UI-04 shows the effective values instead.
 
-#### X-03 Hiding ignored settings in the Panel's server form (rejected)
+#### X-03 Marking ignored settings in the Panel's server form (rejected)
 
 - **Use case**: an admin sets swap and expects it to apply.
-- **Why not**: it needs changes to the Panel's own server form, which has no documented hook, and
-  would have to apply per node, since a Panel can manage Docker Wings nodes too. UI-05 lists the ignored
-  settings a server has.
+- **Why not**: possible with `registerCustomFormComponents('advanced_limits', …)`, but a key the Panel
+  renames makes the server's edit page throw, on Docker Wings nodes too (R8). UI-04 lists the ignored
+  settings a server has, one tab away.
 
 #### X-04 Users choose their class (rejected)
 
@@ -554,91 +507,121 @@ pelican-k8s node, every page has a node filter, defaulting to all.
 #### X-05 Class select in the Panel's server creation form (rejected)
 
 - **Use case**: an admin picks the class while creating a server.
-- **Why not**: it needs a change to the Panel's create form, and the Panel calls the gateway during
-  creation, before a plugin could pass a value along. UI-11 covers the common case (class by egg),
-  UI-12 the rest.
+- **Why not**: the wizard has hooks for steps and fields, but the Panel calls the gateway during
+  creation and its request has no place for a class. The choice would arrive after the volume was
+  created with the default class. X-11 is the way to get there.
 
 #### X-06 Checks inside the Panel's allocation form and transfer dialog (rejected)
 
 - **Use case**: an admin adds allocations or starts a transfer to the cluster and wants the checks
   there.
-- **Why not**: no documented hooks for either. UI-07 replaces the allocation form for pelican-k8s
-  nodes; allocations an incoming transfer reserves show up in UI-06.
+- **Why not**: neither has a hook. UI-07 shows the result on the same page as the allocation list. A
+  second "add allocations" form in the plugin would copy the Panel's form and write to its database
+  through internal services.
 
 #### X-07 Kubernetes columns in the Panel's server tables (rejected)
 
 - **Use case**: an admin wants to see problems in the Panel's own server list.
-- **Why not**: changing tables is not a documented hook. UI-04 is the list for that.
+- **Why not**: the admin server list has no table hook. UI-05 sits above it.
 
-#### X-08 Snapshot restore (deferred)
+#### X-08 Snapshots: list and restore (deferred)
 
 - **Use case**: a user broke their world and an hourly snapshot exists.
 - **Why deferred**: a restore replaces the volume of a server that has an agent, maybe running work,
-  and Panel backups; it needs its own design in the operator first. UI-05 lists snapshots.
+  and Panel backups; it needs its own design in the operator first. A list without a restore leads
+  nowhere, so UI-04 shows only when the last snapshot was taken.
 
-#### X-09 Pod logs and a YAML view (rejected)
+#### X-09 Pod logs, events and a YAML view (rejected)
 
 - **Use case**: an admin wants to debug without `kubectl`.
-- **Why not**: §1 non-goal. Logs of the game process are already the console; logs of pelican-k8s
-  components belong in the cluster's logging.
+- **Why not**: §1 non-goal. The game's log is the console; logs of pelican-k8s components belong in the
+  cluster's logging. Events mostly repeat what the conditions say; where a condition says too little, as
+  with image pulls, the condition gets better (§5.3).
+
+#### X-10 Change a server's class (deferred)
+
+- **Use case**: an admin moves a server to another class, today with `kubectl edit`.
+- **Why deferred**: it is an action, not a display, and needs a preflight for addresses, storage and
+  resources to be better than `kubectl`. Decided when UI-04 and UI-07 are in use and show whether admins
+  ask for it.
+
+#### X-11 Class by egg for new servers (moved out of the plugin)
+
+- **Use case**: Minecraft servers get a class with SSD storage, everything else the default class. Today
+  the class can be changed only after the volume was created.
+- **Why not here**: the gateway chooses the class when it creates the `GameServer`, so this is a chart
+  value of the gateway (egg UUID → class) that works without the plugin (R1) and with GitOps. It gets
+  its own issue.
+
+#### X-12 Volumes left by deleted servers (rejected)
+
+- **Use case**: with `deletionPolicy: Retain`, volumes of deleted servers add up, and the admin wants to
+  delete some.
+- **Why not**: `Retain` is the safety net for a server that was deleted in the Panel by mistake or by an
+  attacker. A delete button in the same Panel removes the net. `docs/operations.md` gets the `kubectl`
+  commands to list and delete them.
+
+#### X-13 Hint in the creation wizard that a server will not fit (deferred)
+
+- **Use case**: an admin enters 32 GiB and learns after creation that no node has that much.
+- **Why deferred**: the best place for UI-08's first sentence, but it needs the form hook of X-03, with
+  the same risk. Decided after P3, when it is clear how stable the form keys are.
 
 ## 7. Allocation checks
 
-`POST /allocations/check` runs the same rules the operator applies, from code shared with the
-operator. Each result has a code, a severity and an admin message. "Danger" means the server will not
-work with this allocation; "warning" means it may stay `Pending` or works with conditions.
+`POST /allocations/check` answers from what the gateway reads, with the rules shared with the operator.
+It reports only what makes an allocation unusable for every server of the class.
 
-| Code | Modes | Severity | Detection |
-|---|---|---|---|
-| `IPNotInPool` | LoadBalancer | danger | IP not in the discovered MetalLB pools or `externalIPs`; "not checked" when neither is known |
-| `PortOutOfRange` | NodePort | danger | server-side dry-run create of a NodePort Service with that port; the API server knows the range |
-| `NodePortTaken` | NodePort | danger | same dry run: the port is allocated to another Service, inside or outside pelican-k8s |
-| `HostPortTaken` | HostPort | danger | a pod on the node declares the port as `hostPort`, a `hostNetwork` pod listens on it, or it is a kubelet or kube-proxy port |
-| `SameNodePort` | HostPort | danger | another allocation with the same port lands on the same node through a different IP of that node |
-| `AllocationIPNotOnNode` | NodePort, HostPort (`Local`, more than one node) | danger | no node has the IP as InternalIP or ExternalIP |
-| `NodeFull` | every mode that pins to a node | warning | the server's game pod requests do not fit in the free room of the node the IP pins it to |
-| `SharedIPShort` | LoadBalancer, `Local`, sharing | warning | the servers on the IP together do not fit on the node announcing it |
-| `VolumeElsewhere` | every mode that pins to a node | warning | the server's volume is node-local on another node than the one the IP requires |
-| `ClientRangeOutsideNodePorts` | NodePort | warning | (in `/info`, UI-03) the Panel's client allocation range lies outside the NodePort range |
+| Code | Modes | Detection |
+|---|---|---|
+| `IPNotInPool` | LoadBalancer | the IP is in no MetalLB pool. Compared with the pools' ranges, not with the list `/api/system/ips` offers, which stops at `maxAddresses`. Not checked when `gateway.externalIPs` or the class's `externalIPs` is set, or without pool discovery |
+| `PortOutsideNodePorts` | NodePort | the port is outside the NodePort range. The API does not tell the range, so it is a chart value, `gateway.nodePortRange`, default `30000-32767` |
+| `NodePortTaken` | NodePort | a Service that is not this server's holds the port. Only with `gateway.clusterRead` |
+| `AllocationIPNotOnNode` | NodePort, HostPort (`Local`, more than one node) | no node has the IP as InternalIP or ExternalIP |
+
+Not checked:
+
+- **With a dry run.** Asking the API server to dry-run a Service per port would be exact, but it needs
+  the right to create Services, which dry runs share with real ones, and one request per port: up to
+  1000 for one page view.
+- **Whether a node is full, a volume lies elsewhere, or a host port is taken.** These depend on the
+  server and the moment, not on the allocation. UI-04 shows them once a server waits, UI-09 for shared
+  addresses.
 
 ## 8. Phases
 
 Each phase merges on its own and leaves the plugin usable. Gateway changes come with Go unit tests;
 the plugin gets a CI job that starts the chart's Panel image with the plugin installed against a fake
-gateway and checks that every page renders.
+gateway and checks that every page it touches renders, also with the gateway down (R8).
 
 - **P0 Foundation**: `/info` and the extension API's routing and auth; plugin skeleton (`plugin.json`,
-  panels `admin` and `server`), node detection (§4.2), UI-03 (versions), UI-14, UI-15; release
-  workflow for the zip, its SHA-256 and the update feed (§4.6); install and update docs; CI job. Done
-  when the plugin installs into the chart's Panel from the release URL, updates through the feed, and
-  shows UI-03 for a kind cluster.
-- **P1 Status**: `/servers`, `/servers/{uuid}`, events; reason catalog with user and admin texts;
-  UI-01, UI-04, UI-05 sections 1 to 6.
-- **P2 Allocations**: `/allocations/check` (§7), UI-06, UI-07, UI-02, UI-03's allocation checks.
-- **P3 Capacity**: `/capacity`, UI-08, UI-09.
-- **P4 Classes**: `/classes`, class rules in the gateway (§4.5), UI-10, UI-11, UI-12.
-- **P5 Volumes**: snapshots and orphaned PVCs, UI-05 section 7, UI-13.
+  panels `admin` and `server`), node detection (§4.2), UI-03, UI-06, UI-10, UI-11; release workflow for
+  the zip, its SHA-256 and the update feed (§4.6); install and update docs; CI job. Done when the
+  plugin installs into the chart's Panel from the release URL, updates through the feed, and shows
+  UI-06 for a kind cluster.
+- **P1 Problems**: the operator's `ImagePullFailed` first, as its own PR; then `/servers`,
+  `/servers/{uuid}`, the catalog of §5.3, UI-01, UI-04, UI-05, orphaned servers in UI-06.
+- **P2 Addresses**: `/allocations/check` (§7), UI-07, UI-02.
+- **P3 Room**: `/capacity`, `gateway.clusterRead`, UI-08, UI-09.
+
+P0 and P1 need no new cluster permission and answer the questions tickets are about. Whether P2 and P3
+are worth building is decided after P1.
 
 ## 9. Open questions
 
+- **Which local backups are gone.** A local backup finished before the current agent pod was created is
+  gone, so UI-03 could name the lost ones. Backups that came with an incoming transfer are the
+  exception, since they are older than the pod they lie on. Decided after P0.
 - **Install cost in the container.** Every plugin install and uninstall runs `yarn install` and
-  `yarn build` for the whole Panel (§4.6). Whether the upstream image has `yarn`, how long the build
-  takes on the queue worker, and whether a failed build leaves the Panel's assets intact is measured
-  in P0.
+  `yarn build` for the whole Panel (§4.6). The upstream image has `yarn`; how long the build takes on
+  the queue worker, how much memory it needs, and whether a failed build leaves the Panel's assets
+  intact is measured in P0.
 - **Pelican Hub listing.** A listing gives in-panel install from Browse. The Hub needs a Discord
   account, reviews every version, installs only free plugins from the Panel, and its terms forbid
   undisclosed remote calls, so the listing has to state that the plugin calls the gateway of each
   pelican-k8s node with that node's token. Decided after P1, when the plugin does something worth
   listing.
-- **className through sync.** The gateway builds a server's desired `GameServer` with the default
-  class. Before P4, confirm that updates keep an existing `spec.className` and add a test for it.
 - **Installing with the chart.** Whether `charts/pelican-panel` should offer to install the plugin: an
   init container placing the release zip's folder in `plugins/` when the version differs, keeping
   `meta` in `plugin.json`, and running `p:plugin:install` only while the plugin is not installed.
   Without that care every pod start would reinstall it (composer, migrations, `yarn build`).
-- **Creating allocations.** UI-07 creates allocations the way the Panel's form does. Whether that goes
-  through a Panel service class (internal, may change) or the model directly is decided in P2.
-- **Several gateways.** A Panel can have several pelican-k8s nodes (several clusters). The node filter
-  of §5.4 covers the pages; whether classes and rules need a per-cluster grouping is decided in P4.
-- **RBAC for checks.** `HostPortTaken` and UI-08 need to read pods and nodes cluster-wide. The gateway
-  may get these read-only rights only when the extension API is enabled in the chart.
