@@ -37,6 +37,20 @@ the eggs and the Wings core logic stay unmodified.
 
 [ARCHITECTURE.md](ARCHITECTURE.md) describes how the system works.
 
+## Panel plugin
+
+An optional [Panel plugin](docs/panel.md#9-the-pelican-k8s-plugin-optional)
+shows cluster state in the Panel: why a server does not start, the conditions
+of its `GameServer`, setup problems, and a 3D topology of the Kubernetes nodes
+with the game and agent pods on them. It is display only.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/panel-topology-dark.webp">
+    <img alt="The Topology tab of a node in the Panel, with sample data: 12 Kubernetes nodes with 180 servers. Each game pod is a block as high as its memory request, colored by state, with a small cylinder for its agent pod." src="docs/images/panel-topology-light.webp" width="860">
+  </picture>
+</p>
+
 ## Quick start
 
 You need Kubernetes ≥ 1.33, Helm 3, a StorageClass with volume expansion and
