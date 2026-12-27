@@ -5,7 +5,7 @@ image `ghcr.io/pelican/panel`.
 
 | | |
 |---|---|
-| Chart version | `0.1.9` |
+| Chart version | `0.1.10` |
 | Default app version | `v1.0.1` |
 | Kubernetes | `>= 1.22` (needs the `net.ipv4.ip_unprivileged_port_start` safe sysctl) |
 | Helm | `>= 3.9` |
@@ -286,7 +286,9 @@ file does) so Caddy and Composer keep their state on the volume.
 ### Persistence (`persistence.*`) - `/pelican-data`
 
 Holds the runtime `.env`, the sqlite database, `storage/` (avatars, icons,
-fonts), `plugins/` and Caddy's state.
+fonts), `plugins/` and Caddy's state. `plugins/` is also mounted at
+`/var/www/html/plugins`, where the Panel looks for its plugins, unless
+`extraVolumeMounts` mounts another volume there.
 
 | Key | Default | Description |
 |---|---|---|

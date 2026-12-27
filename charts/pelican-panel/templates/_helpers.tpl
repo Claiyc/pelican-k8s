@@ -366,3 +366,13 @@ Secret-backed environment variables for the Panel container.
 {{- end }}
 {{- end }}
 {{- end }}
+
+{{/*
+"true" when extraVolumeMounts already mounts the Panel's plugins folder, which
+two mounts cannot share.
+*/}}
+{{- define "pelican-panel.mountsPlugins" -}}
+{{- range .Values.extraVolumeMounts }}
+{{- if eq (trimSuffix "/" (tpl (default "" .mountPath) $)) "/var/www/html/plugins" }}true{{ end }}
+{{- end }}
+{{- end }}
