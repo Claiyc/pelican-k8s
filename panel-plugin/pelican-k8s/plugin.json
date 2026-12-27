@@ -3,7 +3,7 @@
     "name": "Pelican K8s",
     "author": "Claiyc",
     "version": "0.0.0",
-    "description": "Shows in the Panel what pelican-k8s nodes know and Wings has no place for. Display only.",
+    "description": "Displays the Kubernetes status of pelican-k8s servers and nodes: conditions, scheduling, configuration errors and cluster topology. Read-only.",
     "category": "plugin",
     "url": "https://github.com/Claiyc/pelican-k8s",
     "update_url": "https://github.com/Claiyc/pelican-k8s/releases/latest/download/panel-plugin-update.json",

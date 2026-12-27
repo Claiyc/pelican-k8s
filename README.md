@@ -28,7 +28,7 @@ the eggs and the Wings core logic stay unmodified.
   </picture>
 </p>
 
-| Component | What it does |
+| Component | Function |
 |---|---|
 | **gateway** | Looks like one Wings node to the Panel. Turns Panel calls into `GameServer` changes and proxies console, files and SFTP to the right pod |
 | **operator** | Reconciles each `GameServer` into an agent pod, a game pod per run, PVC, Services, NetworkPolicies and install Jobs |
@@ -39,10 +39,10 @@ the eggs and the Wings core logic stay unmodified.
 
 ## Panel plugin
 
-An optional [Panel plugin](docs/panel.md#9-the-pelican-k8s-plugin-optional)
-shows cluster state in the Panel: why a server does not start, the conditions
-of its `GameServer`, setup problems, and a 3D topology of the Kubernetes nodes
-with the game and agent pods on them. It is display only.
+The optional [Panel plugin](docs/panel.md#9-the-pelican-k8s-plugin-optional)
+displays the Kubernetes status of servers and nodes in the Panel: `GameServer`
+conditions, scheduling, configuration errors and a 3D topology of nodes, game
+pods and agent pods. It is read-only.
 
 <p align="center">
   <picture>

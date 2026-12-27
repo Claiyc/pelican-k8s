@@ -344,62 +344,65 @@ host, and each hop keeps its scheme or goes from `http` to `https`.
 
 ## 9. The pelican-k8s plugin (optional)
 
-A Panel plugin that shows, on the Panel's own pages, what only the cluster
-knows. It displays and changes nothing: neither the cluster nor any Panel data.
-It needs Panel `v1.0.1` or a later 1.x, and works with any Panel deployment.
+A Panel plugin that displays the Kubernetes status of servers and nodes on the
+corresponding Panel pages. It is read-only: it modifies neither cluster
+resources nor Panel data. It requires Panel `v1.0.1` or a later 1.x and is
+independent of how the Panel is deployed.
 
-| Where | What |
+| Location | Function |
 |---|---|
-| Server → Console | Tells users why their server does not start or cannot be reached, for example because no node has room for it, its image cannot be pulled or its address does not work, and whether to wait or to ask an administrator |
-| Server → Backups | Tells users that the server's backups are stored temporarily, when they use the local adapter ([operations.md](operations.md#backups)) |
-| Admin → Servers | The servers with a problem, above the list |
-| Admin → Servers → a server → Kubernetes | Its problems with the cluster's message and what to do, the Kubernetes node it runs on and why, what its class makes of the limits, changes that wait for the next stop, Panel settings without effect, the last exit and volume snapshot, and the conditions |
-| Admin → Nodes → a node → Kubernetes | The gateway's version, ready Kubernetes nodes, and what will fail because of the setup: local backups, a missing default class, node addresses offered for LoadBalancer allocations, user allocation ports outside the NodePort range, Panel mounts. Also servers that are on the cluster but that the Panel does not list on this node, for those who may see the server list |
-| Admin → Nodes → a node → Topology | A 3D view of the Kubernetes nodes with the servers and agents on them ([below](#topology)) |
-| Admin → Plugins → Pelican K8s → Settings | Which nodes are pelican-k8s nodes; switches for the console banner and the backup warning |
-| Admin → Roles | The permission *Kubernetes → View*, which the tabs and the problem list need besides access to the node or server; *Topology* also needs *Server → View List*, since it names the servers. Root admins have it |
+| Server → Console | Status banner for users: cause of a failed start or an unreachable address (e.g. insufficient node capacity, image pull failure, unusable address), and whether an administrator has to act |
+| Server → Backups | Warning that backups on the local adapter are not persistent ([operations.md](operations.md#backups)) |
+| Admin → Servers | List of servers with active problems, above the server table |
+| Admin → Servers → *server* → Kubernetes | Problems with the cluster's message and the corrective action, node and node constraint, resource requests and limits derived from the `GameServerClass`, pending changes, unsupported Panel settings, last exit, last volume snapshot, `GameServer` conditions |
+| Admin → Nodes → *node* → Kubernetes | Gateway version, number of ready Kubernetes nodes, configuration checks: local backups, missing default class, node addresses as LoadBalancer allocations, allocation ports outside the NodePort range, Panel mounts. Orphaned `GameServer` resources, if the user may view the server list |
+| Admin → Nodes → *node* → Topology | 3D view of Kubernetes nodes, game pods and agent pods ([below](#topology)) |
+| Admin → Plugins → Pelican K8s → Settings | Detected pelican-k8s nodes; toggles for the status banner and the backup warning |
+| Admin → Roles | Permission *Kubernetes → View*, required for the tabs and the problem list in addition to access to the node or server. *Topology* also requires *Server → View List*. Root administrators have both |
 
-Nodes that run Docker Wings, and their servers, look as they did before. A
-healthy server shows nothing on the console page or above the server list.
+The plugin has no effect on nodes that run Docker Wings and on their servers.
+The status banner and the problem list are hidden when there is no problem.
 
 ### Topology
 
-Each platform is a Kubernetes node. A block is a game pod, as high as the memory
-it reserves compared with the largest server; a small cylinder is an agent pod,
-which also runs while its server is off. A line joins the two when they run on
-different nodes. Pods that no node has room for stand on a platform of their
-own, *Unscheduled*. A yellow edge marks a cordoned node, a red one a node
-that is not ready.
+| Element | Meaning |
+|---|---|
+| Platform | Kubernetes node. Yellow edge: cordoned. Red edge: not ready |
+| Platform *Unscheduled* | Pods without an assigned node |
+| Block | Game pod. The height is its memory request relative to the largest one |
+| Cylinder | Agent pod, which also runs while the server is stopped |
+| Line | Connects the agent pod and the game pod of a server on different nodes |
 
-Drag to turn the view, right-drag to move it, and hold Ctrl (⌘ on a Mac) with the
-mouse wheel to zoom. Click a node or a server for its details, and for a server
-also why it does not run and a link to its page. The view refreshes every 10
-seconds, and a server that starts on another node moves there.
+Controls: drag to rotate, right-drag to pan, Ctrl (⌘ on macOS) + mouse wheel to
+zoom. Selecting a node or server opens its details; for a server they include
+the reason why it is not running and a link to its page. The view refreshes
+every 10 seconds.
 
-It shows only the pods of pelican-k8s, so the memory it adds up is not all that
-is in use on a node. Without WebGL, *Show as table* has the same content.
+The view includes only pods managed by pelican-k8s, so the memory total of a
+node excludes other workloads. *Show as table* provides the same data without
+WebGL.
 
 ### Install
 
 1. Download `pelican-k8s-panel-plugin-<version>.zip` and its `.sha256` from the
    [latest release](https://github.com/Claiyc/pelican-k8s/releases/latest) and
-   check it, since the Panel does not:
+   verify the checksum, which the Panel does not do on import:
    `sha256sum -c pelican-k8s-panel-plugin-<version>.zip.sha256`.
 2. Admin → Plugins → *Import from File*, upload the zip, then choose *Install*
-   in the plugin's row. The Panel also rebuilds its assets during an install,
-   which can take minutes. The plugin does not need that, so a failed build in
-   the Panel's log does not matter to it.
-3. Open the plugin's settings. They list the nodes the plugin found.
+   in the plugin's row. The Panel rebuilds its frontend assets during an
+   install, which can take several minutes. The plugin does not depend on that
+   build; a build failure in the Panel's log does not affect it.
+3. Open the plugin's settings and verify that the pelican-k8s nodes are detected.
 
-Upgrade the gateway before installing the plugin. A gateway without the
-extension API does not know the plugin's route, so its node is listed as "not pelican-k8s"
-and nothing else is shown.
+Upgrade the gateway before installing the plugin. A node whose gateway has no
+extension API is listed as "not pelican-k8s", and the plugin displays no data
+for it.
 
 ### Update and remove
 
-The Panel offers an update in its plugin list when a release has a newer
-plugin, and checks the download's checksum. Upgrade the gateway first.
-Uninstalling the plugin removes what it shows and nothing else.
+The Panel's plugin list offers an update when a release contains a newer plugin
+version, and verifies the checksum of the download. Upgrade the gateway first.
+Uninstalling the plugin leaves cluster resources and Panel data unchanged.
 
 If the Panel fails after installing or updating a plugin, start it once with
 `PANEL_PLUGIN_SAFE_MODE=true` (`panel.extraEnv` in the chart), which loads no

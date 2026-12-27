@@ -9,9 +9,9 @@ All notable changes to this project are documented here. The format follows
 ## [3.0.0] - 2026-12-27
 
 ### Added
-* An optional Panel plugin, attached to each release (docs/panel.md, section 9). It only displays. Users read on the console page why their server does not start or cannot be reached, and on the Backups page that local backups can disappear. Admins see the servers with a problem above the server list, the details of a server on its Kubernetes tab, and on a node's page what will fail because of the setup and which servers the Panel no longer lists on it.
-* The plugin's *Topology* tab on a node's page: an interactive 3D view of which Kubernetes node each server and its agent run on, refreshed every 10 seconds, from the gateway's new `GET /api/pelican-k8s/v1/topology`.
-* The gateway answers `GET /api/pelican-k8s/v1/info`, `/servers` and `/servers/{uuid}` for the plugin; `gateway.nodePortRange` tells it about a changed `--service-node-port-range`.
+* Optional, read-only Panel plugin, attached to each release (docs/panel.md, section 9). For users: a status banner on the console page with the cause of a failed start or an unreachable address, and a warning on the Backups page for non-persistent local backups. For administrators: a list of servers with active problems, a Kubernetes tab on servers (scheduling, resources, pending changes, conditions) and on nodes (configuration checks, orphaned `GameServer` resources).
+* Topology tab of the plugin on the node page: interactive 3D view of Kubernetes nodes, game pods and agent pods, refreshed every 10 seconds, based on the new gateway endpoint `GET /api/pelican-k8s/v1/topology`.
+* Gateway endpoints for the plugin: `GET /api/pelican-k8s/v1/info`, `/servers` and `/servers/{uuid}`. The chart value `gateway.nodePortRange` declares a non-default `--service-node-port-range`.
 
 ### Changed
 * A game server image that cannot be pulled shows as `GamePodReady=False` with reason `ImagePullFailed` and as a console line, both with the image and the registry's answer. It used to read `Starting`.

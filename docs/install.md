@@ -188,8 +188,8 @@ kubectl -n pelican-servers describe gameserver gs-<uuid>
 The install runs as a Job (`gs-<uuid>-install-<n>`); its output streams to the
 Panel console and to `logs/install/<uuid>.log` on the server volume.
 
-The optional [Panel plugin](panel.md#9-the-pelican-k8s-plugin-optional) shows
-mistakes in this setup on the node's page.
+The optional [Panel plugin](panel.md#9-the-pelican-k8s-plugin-optional) reports
+configuration errors of this setup on the node's page.
 
 ## 5. OpenShift
 
