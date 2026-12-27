@@ -45,6 +45,11 @@ test('a start is no problem until the scheduler says so', () => {
     assert.equal(waiting('Unschedulable'), 'blocked');
 });
 
+test('an image that cannot be pulled blocks the game pod on its node', () => {
+    const scene = layout({ nodes: [node('a')], servers: [server('s', { state: 'offline', game: pod('a', { ready: false, reason: 'ImagePullFailed' }) })] });
+    assert.deepEqual(scene.blocks.map((block) => [block.kind, block.platform, block.status]), [['game', 'a', 'blocked'], ['agent', 'a', 'running']]);
+});
+
 test('blocks and platforms do not overlap, whatever the size of the cluster', () => {
     for (const [nodes, servers] of [[1, 1], [3, 40], [7, 7], [25, 500]]) {
         const names = Array.from({ length: nodes }, (_, i) => `n${i}`);

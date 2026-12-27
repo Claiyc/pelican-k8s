@@ -79,12 +79,13 @@ export function mount(container, source, text) {
 }
 
 class Viewer {
+    selected = null;
+    hovered = null;
+    query = '';
+
     constructor(container, text) {
         this.container = container;
         this.text = text;
-        this.selected = null;
-        this.hovered = null;
-        this.query = '';
         this.names = new Map();
         this.nodeLabels = new Map();
         this.topology = { nodes: [], servers: [] };
@@ -410,7 +411,7 @@ class Viewer {
 
     toggleFullscreen() {
         if (document.fullscreenElement === this.container) {
-            document.exitFullscreen();
+            document.exitFullscreen().catch(() => {});
         } else {
             this.container.requestFullscreen().catch(() => {});
         }

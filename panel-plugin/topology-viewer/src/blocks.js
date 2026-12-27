@@ -17,13 +17,14 @@ const mix = (a, b, t) => a + (b - a) * t;
  * pod runs on another node now jumps there, and one whose pod is gone shrinks.
  */
 export class Blocks {
+    moving = false;
+
     constructor(scene, geometry, material, animate) {
         this.scene = scene;
         this.geometry = geometry;
         this.material = material;
         this.animate = animate;
         this.entries = new Map();
-        this.moving = false;
         this.allocate(64);
     }
 

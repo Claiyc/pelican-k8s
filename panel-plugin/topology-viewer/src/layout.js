@@ -20,20 +20,20 @@ export const MAX_HEIGHT = 2.6;
 const MIN_HEIGHT = 0.25;
 const AGENT_HEIGHT = 0.42;
 
+/** Reasons of the GameServer's conditions that keep a pod from running until something changes. */
+const BLOCKED = ['Unschedulable', 'ImagePullFailed'];
+
 /**
  * What a pod's colour says: "running", "changing" (it starts, stops or is not ready yet) or
- * "blocked" (it has no room, or its node does not answer).
+ * "blocked" (it has no room, its image cannot be pulled, or its node does not answer).
  */
 export function podStatus(kind, server, node) {
     const pod = server[kind];
-    if (!pod.node) {
-        return pod.reason === 'Unschedulable' ? 'blocked' : 'changing';
-    }
-    if (!node?.ready) {
+    if (BLOCKED.includes(pod.reason) || (pod.node && !node?.ready)) {
         return 'blocked';
     }
 
-    return pod.ready && (kind === 'agent' || server.state === 'running') ? 'running' : 'changing';
+    return pod.node && pod.ready && (kind === 'agent' || server.state === 'running') ? 'running' : 'changing';
 }
 
 /**

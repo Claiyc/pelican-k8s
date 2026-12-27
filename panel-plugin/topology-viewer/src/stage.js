@@ -44,6 +44,8 @@ const now = () => performance.now();
 
 /** The WebGL part: platforms, blocks, links, camera and picking. It draws only when something changes. */
 export class Stage {
+    focused = { uuids: null, marked: null };
+
     /**
      * @param {HTMLCanvasElement} canvas
      * @param {{onFrame: () => void, onHover: (target: object|null, event: PointerEvent) => void, onSelect: (target: object|null) => void}} events
@@ -166,7 +168,6 @@ export class Stage {
     /** Platforms and links are few and cheap, so they are made anew with every change. */
     build() {
         const { theme } = this;
-        const noRoom = this.layout.blocks.some((block) => block.platform === UNPLACED && block.status === 'blocked');
         clear(this.platforms);
         clear(this.links);
         const [any] = this.layout.platforms;
@@ -174,11 +175,9 @@ export class Stage {
             const geometry = slab(any.width, any.depth);
             for (const platform of this.layout.platforms) {
                 const unplaced = platform.id === UNPLACED;
-                const blocked = unplaced ? noRoom : !platform.node?.ready;
-                const edge = blocked ? theme.blocked : unplaced || platform.node.schedulable ? theme.edge : theme.cordoned;
                 const mesh = new Mesh(geometry, [
                     new MeshStandardMaterial({ color: theme.platform, roughness: 0.85, transparent: unplaced, opacity: unplaced ? 0.45 : 1 }),
-                    new MeshStandardMaterial({ color: edge, roughness: 0.7 }),
+                    new MeshStandardMaterial({ color: this.edgeColor(platform), roughness: 0.7 }),
                 ]);
                 mesh.position.set(platform.x, 0, platform.z);
                 mesh.castShadow = !unplaced;
@@ -199,12 +198,24 @@ export class Stage {
         this.highlight(this.focused);
     }
 
+    edgeColor({ id, node }) {
+        const { blocked, cordoned, edge } = this.theme;
+        if (id === UNPLACED) {
+            return this.layout.blocks.some((block) => block.platform === UNPLACED && block.status === 'blocked') ? blocked : edge;
+        }
+        if (!node?.ready) {
+            return blocked;
+        }
+
+        return node.schedulable ? edge : cordoned;
+    }
+
     /**
      * Fades everything that is not in the set, and marks one server.
      *
-     * @param {{uuids: Set<string>|null, marked: string|null}} [focused]
+     * @param {{uuids: Set<string>|null, marked: string|null}} focused
      */
-    highlight(focused = { uuids: null, marked: null }) {
+    highlight(focused) {
         this.focused = focused;
         const { theme } = this;
         const away = new Color(theme.platform).lerp(new Color(theme.edge), 0.45);
@@ -346,7 +357,7 @@ export class Stage {
         // Links join the final positions, so they wait for the blocks.
         this.links.visible = !game && !agent;
 
-        const marked = this.focused?.marked;
+        const marked = this.focused.marked;
         const under = marked && (this.blocks.game.current(`${marked}/game`) ?? this.blocks.agent.current(`${marked}/agent`));
         this.ring.visible = Boolean(under);
         if (under) {
@@ -380,7 +391,8 @@ export class Stage {
 }
 
 function clear(group) {
-    for (const mesh of [...group.children]) {
+    while (group.children.length) {
+        const [mesh] = group.children;
         group.remove(mesh);
         mesh.geometry.dispose();
         [mesh.material].flat().forEach((material) => material.dispose());
