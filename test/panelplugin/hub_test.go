@@ -1,6 +1,6 @@
 // Package panelplugin checks what the Pelican Hub, the marketplace for Panel
-// plugins, asks of the Panel plugin, and the script that puts a release into
-// the repository the Hub builds from (docs/development.md, "Panel plugin on the
+// plugins, asks of the Panel plugin, and the script that puts a release on the
+// branch the Hub builds from (docs/development.md, "Panel plugin on the
 // Pelican Hub").
 package panelplugin
 
@@ -171,26 +171,26 @@ func TestPublishKeepsOneCommitPerChangedVersion(t *testing.T) {
 	r := newRelease(t)
 
 	r.publish("1.0.0", "<?php // one")
-	files := r.remote("ls-tree", "-r", "--name-only", "main")
+	files := r.remote("ls-tree", "-r", "--name-only", "pelican-hub")
 	if want := "plugin.json\nresources/dist/topology.js\nsrc/A.php"; files != want {
 		t.Fatalf("files on the branch:\n%s\nwant:\n%s", files, want)
 	}
-	first := r.remote("rev-parse", "main")
+	first := r.remote("rev-parse", "pelican-hub")
 
 	r.publish("1.0.1", "<?php // one")
-	if got := r.remote("rev-parse", "main"); got != first {
+	if got := r.remote("rev-parse", "pelican-hub"); got != first {
 		t.Errorf("a release without a change in the plugin moved the branch to %s", got)
 	}
 
 	r.publish("1.1.0", "<?php // two")
-	if got := r.remote("rev-parse", "main^"); got != first {
+	if got := r.remote("rev-parse", "pelican-hub^"); got != first {
 		t.Errorf("the new version's parent is %s, want the first version %s", got, first)
 	}
 	var manifest struct {
 		Version   string `json:"version"`
 		UpdateURL string `json:"update_url"`
 	}
-	if err := json.Unmarshal([]byte(r.remote("show", "main:plugin.json")), &manifest); err != nil {
+	if err := json.Unmarshal([]byte(r.remote("show", "pelican-hub:plugin.json")), &manifest); err != nil {
 		t.Fatal(err)
 	}
 	if manifest.Version != "1.1.0" || manifest.UpdateURL != hubFeed {
@@ -204,10 +204,10 @@ func TestPublishKeepsOneCommitPerChangedVersion(t *testing.T) {
 func TestPublishSkipsAnOlderVersion(t *testing.T) {
 	r := newRelease(t)
 	r.publish("1.10.0", "<?php // new")
-	newest := r.remote("rev-parse", "main")
+	newest := r.remote("rev-parse", "pelican-hub")
 
 	r.publish("1.9.1", "<?php // fix for an older line")
-	if got := r.remote("rev-parse", "main"); got != newest {
+	if got := r.remote("rev-parse", "pelican-hub"); got != newest {
 		t.Errorf("1.9.1 was published on top of 1.10.0 as %s", got)
 	}
 }
@@ -215,7 +215,7 @@ func TestPublishSkipsAnOlderVersion(t *testing.T) {
 func TestPublishStopsWhenAFileCannotBeAdded(t *testing.T) {
 	r := newRelease(t)
 	r.publish("1.0.0", "<?php // one")
-	first := r.remote("rev-parse", "main")
+	first := r.remote("rev-parse", "pelican-hub")
 
 	r.write(filepath.Join(r.checkout, ".git", "info", "attributes"), "*.php filter=fail\n")
 	r.run("git", "config", "filter.fail.clean", "false")
@@ -223,21 +223,7 @@ func TestPublishStopsWhenAFileCannotBeAdded(t *testing.T) {
 	if out, err := r.tryPublish("1.1.0", "<?php // two"); err == nil {
 		t.Errorf("publishing succeeded although git add failed:\n%s", out)
 	}
-	if got := r.remote("rev-parse", "main"); got != first {
+	if got := r.remote("rev-parse", "pelican-hub"); got != first {
 		t.Errorf("the branch moved to %s although git add failed", got)
-	}
-}
-
-func TestPublishIntoARepositoryWithoutThePlugin(t *testing.T) {
-	r := newRelease(t)
-	r.run("git", "push", "--quiet", filepath.Join(r.dir, "remote.git"), "HEAD:refs/heads/main")
-	initial := r.remote("rev-parse", "main")
-
-	r.publish("1.0.0", "<?php // one")
-	if got := r.remote("rev-parse", "main^"); got != initial {
-		t.Errorf("the parent is %s, want the commit that was there, %s", got, initial)
-	}
-	if files := r.remote("ls-tree", "--name-only", "main"); files != "plugin.json\nresources\nsrc" {
-		t.Errorf("files on the branch:\n%s", files)
 	}
 }
