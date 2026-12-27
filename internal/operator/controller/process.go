@@ -264,6 +264,9 @@ func (r *GameServerReconciler) reconcileInstall(s *scope) error {
 			r.setCondition(s, v1alpha1.ConditionInstallPrepared, metav1.ConditionFalse, "AgentNotReady", "waiting for the agent")
 			return nil
 		}
+		if err := r.clearInstallResult(s); err != nil {
+			return err
+		}
 		err := s.agent.Install(s.ctx, s.in.UUID(), gs.Spec.Install.Reinstall)
 		// The run holding the agent's install lock may already be this
 		// generation's: it took the lock before a second Reinstall and
@@ -283,8 +286,6 @@ func (r *GameServerReconciler) reconcileInstall(s *scope) error {
 		}
 		st.RequestedGeneration = gen
 		st.RequestedAt = &s.now
-		st.Result = v1alpha1.InstallRunning
-		st.FinishedAt = nil
 		st.JobName = ""
 		if adopted {
 			r.event(s, corev1.EventTypeNormal, "InstallAdopted", "the agent's running install already prepared generation %d", gen)
@@ -296,6 +297,12 @@ func (r *GameServerReconciler) reconcileInstall(s *scope) error {
 	}
 
 	prepared := st.PreparedGeneration == gen
+	if !prepared && st.Result == v1alpha1.InstallSucceeded {
+		// The egg's script is skipped (skip_egg_scripts): the agent reports
+		// success without preparing, and there is no Job.
+		r.finishInstall(s, gen)
+		return nil
+	}
 	if !prepared {
 		timeout := time.Duration(s.class.Spec.Install.PrepareTimeoutSeconds) * time.Second
 		if timeout <= 0 {
@@ -371,7 +378,6 @@ func (r *GameServerReconciler) reconcileInstall(s *scope) error {
 	// outcome alone only marks failures. Finish once both sides are done.
 	if st.Result == v1alpha1.InstallSucceeded || st.Result == v1alpha1.InstallFailed {
 		if job == nil || jobDone {
-			st.ObservedGeneration = gen
 			// Successful Jobs are removed right away; failed ones stay until their
 			// TTL so their pod logs can be inspected.
 			if job != nil && st.Result == v1alpha1.InstallSucceeded {
@@ -379,10 +385,34 @@ func (r *GameServerReconciler) reconcileInstall(s *scope) error {
 					return err
 				}
 			}
-			r.setCondition(s, v1alpha1.ConditionInstalled, metav1.ConditionTrue, st.Result, "")
-			r.event(s, corev1.EventTypeNormal, "InstallFinished", "install generation %d finished: %s", gen, st.Result)
+			r.finishInstall(s, gen)
 		}
 	}
+	return nil
+}
+
+// finishInstall records that a generation's result is final.
+func (r *GameServerReconciler) finishInstall(s *scope, gen int64) {
+	st := &s.gs.Status.Install
+	st.ObservedGeneration = gen
+	r.setCondition(s, v1alpha1.ConditionInstalled, metav1.ConditionTrue, st.Result, "")
+	r.event(s, corev1.EventTypeNormal, "InstallFinished", "install generation %d finished: %s", gen, st.Result)
+}
+
+// clearInstallResult marks the install as running before the agent is asked for
+// it. An agent that skips the script reports its result at once, and written
+// with the rest of the status, Running would overwrite it.
+func (r *GameServerReconciler) clearInstallResult(s *scope) error {
+	st, orig := &s.gs.Status.Install, &s.orig.Status.Install
+	if st.Result == v1alpha1.InstallRunning && st.FinishedAt == nil {
+		return nil
+	}
+	patch := []byte(`{"status":{"install":{"result":"` + v1alpha1.InstallRunning + `","finishedAt":null}}}`)
+	if err := r.Status().Patch(s.ctx, s.gs.DeepCopy(), client.RawPatch(types.MergePatchType, patch)); err != nil {
+		return fmt.Errorf("mark install as running: %w", err)
+	}
+	st.Result, st.FinishedAt = v1alpha1.InstallRunning, nil
+	orig.Result, orig.FinishedAt = v1alpha1.InstallRunning, nil
 	return nil
 }
 
