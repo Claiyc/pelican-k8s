@@ -1,8 +1,12 @@
 # Panel plugin plan
 
-**Temporary document.** This file plans an optional Pelican Panel plugin for pelican-k8s. Nothing in
-it is implemented yet. When a phase lands, its behaviour moves into [ARCHITECTURE.md](ARCHITECTURE.md)
-and `docs/`, and the phase is marked done here.
+**Temporary document.** This file plans an optional Pelican Panel plugin for pelican-k8s. When a phase
+lands, its behaviour moves into [ARCHITECTURE.md](ARCHITECTURE.md) and `docs/`, and the phase is marked
+done here.
+
+**Status.** P0, P1 and the topology view (UI-12) are done: section 5.10 of ARCHITECTURE.md describes
+the extension API, section 9 of [docs/panel.md](docs/panel.md) the plugin. P2 and P3 are not decided
+(§8).
 
 ## 1. Goal
 
@@ -10,7 +14,7 @@ pelican-k8s knows things the Panel cannot see: that a server waits because no no
 address will never work, that its local backups disappear with the agent pod. Today an admin learns
 this from `kubectl` after a server has already failed, and a user learns little of it.
 
-The plugin answers five questions, each on the Panel page where it comes up:
+The plugin answers six questions, each on the Panel page where it comes up:
 
 | Who | Question | Where |
 |---|---|---|
@@ -19,6 +23,7 @@ The plugin answers five questions, each on the Panel page where it comes up:
 | Admin | What is wrong with this server, and what did Kubernetes make of its settings? | The server's own admin page (UI-04) |
 | Admin | Which servers have a problem right now? | The admin server list (UI-05) |
 | Admin | Is this node set up right, which allocations cannot work, and does another server fit? | The node's own admin page (UI-06 to UI-09) |
+| Admin | Which servers and agents run on which Kubernetes node? | The node's own admin page (UI-12) |
 
 Non-goals:
 
@@ -87,9 +92,9 @@ the chart deploys (§8, P0).
 ```
 Browser ──► Panel (upstream image)
               └─ plugin pelican-k8s (PHP, Filament)
-                    │  HTTPS, node daemon token (Bearer <token id>.<token>)
+                    │  HTTPS, node daemon token (Bearer <token>)
                     ▼
-            gateway  /api/pelican-k8s/v1/*   (new, beside the Wings API)
+            gateway  /api/pelican-k8s/v1/*   (beside the Wings API)
                     │  informer caches, read only
                     ▼
             Kubernetes API: GameServers, GameServerClasses, Nodes, Pods, MetalLB pools
@@ -116,6 +121,7 @@ variables, the env Secret, tokens or certificates.
 |---|---|---|
 | `GET /info` | pelican-k8s version, extension API version, capabilities, setup facts for UI-06 | P0 |
 | `GET /servers` | per server: UUID, the most severe problem (§5.3) and since when; also `GameServer`s the Panel no longer lists | P1 |
+| `GET /topology` | Kubernetes nodes, and the agent and game pod of every server for UI-12 | done |
 | `GET /servers/{uuid}` | problems, node and why, class, effective resources, pending changes, last exit, last snapshot, endpoints | P1 |
 | `POST /allocations/check` | `{allocations: [{ip, port, server?}]}`, at most 1000 → the ones that cannot work, with the reason (§7) | P2 |
 | `GET /capacity` | room per Kubernetes node, demand of all servers together, shared addresses | P3 |
@@ -129,15 +135,16 @@ admin role) happens in the plugin before it calls the gateway (UI-11).
 ### 4.4 Refresh and load
 
 The gateway answers from informer caches and does not call the API server per request. The plugin
-caches answers for 10 seconds per node and endpoint. UI-01 and UI-04 poll every 15 seconds while their
-page is open, using Livewire polling on their own component, so an open edit form is not re-rendered.
-Everything else loads once with the page. No background job runs in the Panel.
+caches answers for 10 seconds per node and endpoint. UI-01 and UI-04 poll every 15 seconds and UI-12
+every 10 seconds while their page is open, using Livewire polling on their own component, so an open
+edit form is not re-rendered. Everything else loads once with the page. No background job runs in the
+Panel.
 
 ### 4.5 Permissions in the cluster
 
 | Phase | What the gateway needs | Has it today |
 |---|---|---|
-| P0, P1 | read `GameServer`s and Pods in the servers namespace, classes, Nodes | yes |
+| P0, P1, UI-12 | read `GameServer`s and Pods in the servers namespace, classes, Nodes | yes |
 | P2 | the same, plus MetalLB pools for the pool check | yes, pools with `gateway.metallb.discoverPools` |
 | P2 (ports held by other Services), P3 | read Services and Pods in every namespace | no |
 
@@ -149,10 +156,11 @@ cannot check, and everything else works.
 
 The install and update behaviour below was read from the Panel's source (`app/Models/Plugin.php`,
 `app/Services/Helpers/PluginService.php`, `app/Filament/Admin/Resources/Plugins/`). The rows on
-`panel_version`, the update feed and crashes were checked against `v1.0.1`; P0 checks the rest.
+`panel_version`, the update feed and crashes were checked against `v1.0.1`.
 
 **Code location.** The plugin lives in this repository under `panel-plugin/pelican-k8s/`, because the
-extension API and the plugin change together.
+extension API and the plugin change together. The source of UI-12's 3D view is beside it, in
+`panel-plugin/topology-viewer/`.
 
 **What the Panel does on install, update and uninstall, and what follows for the plugin:**
 
@@ -160,7 +168,7 @@ extension API and the plugin change together.
 |---|---|
 | Install runs `composer require` in the Panel's base path for the `composer_packages` of every loaded plugin; uninstall runs `composer remove` | No `composer_packages`. They need `composer` and a writable app directory in the container, and change the Panel's own dependencies. The plugin uses only what the Panel ships (Laravel's HTTP client, Filament) |
 | Install and update run the plugin's migrations and its seeder; uninstall resets the migrations | No migrations, no seeder. Nothing the plugin keeps needs a table: the toggles of UI-10 go to `.env`, which the chart keeps on `/pelican-data` |
-| Install and uninstall run `yarn install` and `yarn build` for the whole Panel; for category `plugin` a failed build is only logged | No frontend assets: Filament components and Blade only (§5.1), so the plugin does not depend on that build |
+| Install and uninstall run `yarn install` and `yarn build` for the whole Panel; for category `plugin` a failed build is only logged | Nothing the plugin shows may need that build. It uses Filament components and Blade (§5.1); the one script, of UI-12, is bundled when the release is packaged and served by a route of the plugin |
 | Status and load order are written into `plugins/<id>/plugin.json` under `meta`; the chart keeps `plugins/` on `/pelican-data` | Anything that replaces the plugin folder (an update, the chart, §9) has to keep `meta`, or the Panel treats the plugin as not installed |
 | `panel_version` is checked at boot. A mismatch marks the plugin `incompatible`; once it matches again the plugin is `disabled`, and an admin has to enable it by hand | `panel_version` is a caret range from the tested version (`^1.0.1`). An exact version would switch the plugin off at every Panel patch release until someone enables it again |
 | `api_version` above the Panel's supported version marks the plugin `incompatible` | `api_version: 1` |
@@ -168,18 +176,19 @@ extension API and the plugin change together.
 | A plugin that throws while booting is marked `crashed` and skipped; an error after boot breaks the page it happened on. `PANEL_PLUGIN_SAFE_MODE=true` boots the Panel without any plugin | R8 for errors after boot. docs/operations.md names both for a Panel that fails after installing or updating the plugin |
 
 **Package.** Each release attaches `pelican-k8s-panel-plugin-<version>.zip` and its SHA-256. The zip
-holds the folder `pelican-k8s/` with `plugin.json` (without `meta`), `src/`, `lang/` and
-`resources/views/`. The Panel accepts `plugin.json` at the zip root or one directory deep, takes the
-id from `plugin.json` (`pelican-k8s` matches its id pattern `^[a-z0-9][a-z0-9._-]*$`) and moves the
-folder to `plugins/pelican-k8s`. Category `plugin`. The plugin version is the pelican-k8s version.
+holds the folder `pelican-k8s/` with `plugin.json` (without `meta`), `src/`, `config/`, `lang/`,
+`resources/views/` and the bundled 3D view in `resources/dist/`. The Panel accepts `plugin.json` at the
+zip root or one directory deep, takes the id from `plugin.json` (`pelican-k8s` matches its id pattern
+`^[a-z0-9][a-z0-9._-]*$`) and moves the folder to `plugins/pelican-k8s`. Category `plugin`. The plugin
+version is the pelican-k8s version.
 
 **Channels.**
 
 | Channel | How an admin uses it | Integrity |
 |---|---|---|
-| GitHub release (P0) | Admin → Plugins → Import, either from URL (the release asset URL; the Panel requires the URL to end in `.zip`) or by uploading the zip, then Install | Import checks no checksum; docs/install.md gives the SHA-256 and a command to verify it before uploading |
+| GitHub release (P0) | Admin → Plugins → Import, either from URL (the release asset URL; the Panel requires the URL to end in `.zip`) or by uploading the zip, then Install | Import checks no checksum; each release has a `.sha256` file, and docs/panel.md the command to check it before uploading |
 | Update feed (P0) | The Panel shows Update in its plugin list when the feed offers a newer version | The Panel checks `sha256` when the feed has it; the feed always has it |
-| Pelican Hub (decided after P1, §9) | Admin → Plugins → Browse, install from the Hub | The Hub requires a checksum and HTTPS for in-panel installs |
+| Pelican Hub (open, §9) | Admin → Plugins → Browse, install from the Hub | The Hub requires a checksum and HTTPS for in-panel installs |
 | `charts/pelican-panel` (open, §9) | a chart value installs the plugin with the Panel | |
 
 The official plugin repository (`pelican/plugins`) accepts no new plugins, so it is no channel.
@@ -194,8 +203,8 @@ the feed with one entry under `"*"`, the current release:
 ```json
 {
   "*": {
-    "version": "2.8.0",
-    "download_url": "https://github.com/Claiyc/pelican-k8s/releases/download/v2.8.0/pelican-k8s-panel-plugin-2.8.0.zip",
+    "version": "X.Y.Z",
+    "download_url": "https://github.com/Claiyc/pelican-k8s/releases/download/vX.Y.Z/pelican-k8s-panel-plugin-X.Y.Z.zip",
     "sha256": "<64 hex digits>"
   }
 }
@@ -227,7 +236,9 @@ The admin tabs show one line in place of their content ("The pelican-k8s gateway
   worth knowing, nothing is wrong.
 - **Users never see cluster internals.** No node, pod, namespace or class names in the server panel.
 - **Native Filament components only.** Sections, infolists, tables, badges; no custom JavaScript, so
-  the plugin follows the Panel's theme and dark mode.
+  the plugin follows the Panel's theme and dark mode. The 3D view of UI-12 is the one exception: no
+  Filament component can draw it. It has the same content as a native list below it, and a new exception
+  needs a record that says why.
 
 ### 5.2 Record format
 
@@ -252,7 +263,7 @@ A suspended server has no problems: it is off on purpose, and its class may run 
 | Problem | From | Shown after | Admin | User text (UI-01) |
 |---|---|---|---|---|
 | No room | `GamePodReady` `Unschedulable` | 1 min | warning, with the scheduler's message | "Your server is waiting for free capacity and starts on its own once there is some. If this lasts, contact an administrator." |
-| Image cannot be pulled | `GamePodReady` `ImagePullFailed` (new, see below) | at once | danger, with the image and the registry's message | "The server's Docker image cannot be downloaded. Check the image on the Startup page or contact an administrator." |
+| Image cannot be pulled | `GamePodReady` `ImagePullFailed` | at once | danger, with the image and the registry's message | "The server's Docker image cannot be downloaded. Check the image on the Startup page or contact an administrator." |
 | Storage not ready | `GamePodReady` `WaitingForVolume`, `VolumeReady` false | 5 min | warning | "Your server is waiting for its storage. If this lasts, contact an administrator." |
 | Start hangs | `GamePodReady` `Starting`, `ShimNotAttached` | 5 min | warning | "The start takes longer than usual. If this lasts, contact an administrator." |
 | Agent not running | `AgentReady` false | 3 min | danger | "Console, files and backups are unavailable. An administrator needs to look at this." |
@@ -273,17 +284,9 @@ Deliberately not problems:
 - `Installed` false with `Failed`: the Panel shows a failed install itself.
 - `AgentRelocating`: while it delays a start, `GamePodReady` says so.
 
-Two things the implementation has to get right:
-
-- **Since when.** `lastTransitionTime` moves only when a condition's status changes, not its reason. A
-  stopped server already has `GamePodReady` false (`NotRequested`), so the time would count from the
-  last stop, not from the start that is waiting. The gateway counts from the pod's creation, or keeps
-  the time it first saw the reason.
-- **Image pulls.** An image that cannot be pulled reads `Starting` today, for as long as it lasts, and
-  the console says "Pulling the image and starting the game container...". The operator gets a reason
-  `ImagePullFailed` (from the container's `ErrImagePull` and `ImagePullBackOff`) and a console line for
-  it. This helps `kubectl` users and Panels without the plugin too, so it is a change of its own and
-  comes before P1.
+**Since when.** `lastTransitionTime` moves only when a condition's status changes, not its reason. A
+stopped server already has `GamePodReady` false (`NotRequested`), so the time would count from the last
+stop, not from the start that is waiting. The gateway counts from the game pod's creation.
 
 ### 5.4 Server panel (users)
 
@@ -359,8 +362,9 @@ Two things the implementation has to get right:
   6. *Last exit*: code, time, out of memory. *Last volume snapshot*: time, when the class has a
      schedule.
   7. *Conditions*: the raw list (type, status, reason, message), collapsed.
-- **States**: no `GameServer` → "This server does not exist on the cluster" with the resync interval;
-  gateway unreachable → §4.7; Docker Wings node → no tab.
+- **States**: no `GameServer` → "This server does not exist on the cluster", and that the gateway
+  creates it at its next synchronization; gateway too old for `/servers` → a line that says so; gateway
+  unreachable → §4.7; Docker Wings node → no tab.
 - **Data**: `GET /servers/{uuid}`; settings and mounts from the Panel database.
 - **Phase**: P1.
 
@@ -387,15 +391,18 @@ Two things the implementation has to get right:
 - **UI design statement**: one line with the pelican-k8s version and Kubernetes nodes ready / total.
   Below it the findings, each one sentence on what is wrong and one on the fix, with a link to the docs:
   - backups of this node are stored locally (UI-03), unless it has an S3 backup host
+  - the default class does not exist, so servers without a class of their own cannot start
   - the default class is `LoadBalancer`, but neither `externalIPs` nor MetalLB pool discovery is set, so
     the Panel offers node addresses for allocations
-  - the port range in which users may create allocations lies outside the NodePort range of a `NodePort`
-    default class
+  - the port range in which users may create allocations lies outside the NodePort range
+    (`gateway.nodePortRange`) of a `NodePort` default class
   - Panel mounts are assigned to this node; they have no effect
-  - servers that exist on the cluster but no longer in the Panel (`Orphaned`), with their names: they
-    keep their volume and their address, and nothing in the Panel shows them
+  - servers on the cluster that the Panel does not list on this node (`Orphaned`), with their names, for
+    those who may see the server list: they keep their volume and their address, and nothing in the
+    Panel shows them
   - the plugin is newer than the gateway, and which elements are hidden because of it
-- **States**: no findings → only the first line; gateway unreachable → §4.7.
+- **States**: no findings → only the first line; the servers cannot be read → a line with the error below
+  the findings; gateway unreachable → §4.7.
 - **Data**: `GET /info`, `GET /servers`; backup hosts, mounts and the port range from the Panel.
 - **Phase**: P0 (backups, addresses, port range, mounts, versions), P1 (orphaned servers).
 
@@ -448,6 +455,23 @@ Two things the implementation has to get right:
 - **Data**: `GET /capacity`.
 - **Phase**: P3.
 
+#### UI-12 Topology tab on a node
+
+- **Where**: admin panel, a node's edit and view page, its own tab, "Topology", after "Kubernetes".
+- **Who**: admins with "View Kubernetes" and the Panel's permission to list servers, since it names them.
+- **Use case**: an admin wants to see how servers and agents are spread over the Kubernetes nodes, for
+  example before draining a node, or to find servers whose agent and game run apart. The Panel knows one
+  node, and `kubectl` gives lists of pods.
+- **UI design statement**: an interactive 3D view. A platform per Kubernetes node, a block per game pod,
+  as high as the memory it reserves, a small cylinder per agent pod, a line between the two when they run
+  on different nodes, and a platform of its own for pods that wait for a node. A click shows the details
+  of a node or server, with a link to the server's page. It shows only pods of pelican-k8s and moves
+  nothing.
+- **States**: no WebGL → the list, which has the same content; no nodes → a line that says so; gateway too
+  old → no tab; gateway unreachable → §4.7.
+- **Data**: `GET /topology`.
+- **Phase**: outside the phases, done.
+
 ### 5.6 Plugin settings and permissions
 
 #### UI-10 Plugin settings
@@ -458,7 +482,7 @@ Two things the implementation has to get right:
   decide what users see (some hosters prefer that users only see the Panel's own state).
 - **UI design statement**: a read-only list of Panel nodes with "pelican-k8s" and its version, or "not
   pelican-k8s". Three toggles, all on by default: status banner (UI-01), connect address (UI-02), local
-  backup warning (UI-03). Nothing else: everything else comes from the cluster.
+  backup warning (UI-03); each comes with its element. Nothing else: everything else comes from the cluster.
 - **States**: no pelican-k8s node found → a warning explaining what detection calls and linking to the
   install docs.
 - **Data**: `GET /info` per node; the toggles are stored in `.env` (§4.6).
@@ -469,9 +493,9 @@ Two things the implementation has to get right:
 - **Where**: the Panel's role editor (admin roles) via `Role::registerCustomPermissions`.
 - **Who**: admins who edit roles.
 - **Use case**: a hoster's support staff should see why servers fail, others should not see the cluster.
-- **UI design statement**: one permission, "View Kubernetes", for UI-04 to UI-09, on top of the Panel's
-  own permission for the page. Root admins have it. No subuser permission: UI-01 to UI-03 follow the
-  access to their page and contain nothing a user of the server should not see.
+- **UI design statement**: one permission, "View Kubernetes", for UI-04 to UI-09 and UI-12, on top of
+  the Panel's own permission for the page. Root admins have it. No subuser permission: UI-01 to UI-03
+  follow the access to their page and contain nothing a user of the server should not see.
 - **Phase**: P0.
 
 ## 6. Not in the first version
@@ -600,7 +624,7 @@ It reports only what makes an allocation unusable for every server of the class.
 | Code | Modes | Detection |
 |---|---|---|
 | `IPNotInPool` | LoadBalancer | the IP is in no MetalLB pool. Compared with the pools' ranges, not with the list `/api/system/ips` offers, which stops at `maxAddresses`. Not checked when `gateway.externalIPs` or the class's `externalIPs` is set, or without pool discovery |
-| `PortOutsideNodePorts` | NodePort | the port is outside the NodePort range. The API does not tell the range, so it is a chart value, `gateway.nodePortRange`, default `30000-32767` |
+| `PortOutsideNodePorts` | NodePort | the port is outside the NodePort range. The API does not tell the range, so it is the chart value `gateway.nodePortRange`, default `30000-32767` |
 | `NodePortTaken` | NodePort | a Service that is not this server's holds the port. Only with `gateway.clusterRead` |
 | `AllocationIPNotOnNode` | NodePort, HostPort (`Local`, more than one node) | no node has the IP as InternalIP or ExternalIP |
 
@@ -619,33 +643,34 @@ Each phase merges on its own and leaves the plugin usable. Gateway changes come 
 the plugin gets a CI job that starts the chart's Panel image with the plugin installed against a fake
 gateway and checks that every page it touches renders, also with the gateway down (R8).
 
-- **P0 Foundation**: `/info` and the extension API's routing and auth; plugin skeleton (`plugin.json`,
+- **P0 Foundation** (done): `/info` and the extension API's routing and auth; plugin skeleton (`plugin.json`,
   panels `admin` and `server`), node detection (§4.2), UI-03, UI-06, UI-10, UI-11; release workflow for
   the zip, its SHA-256 and the update feed (§4.6); install and update docs; CI job. Done when the
   plugin installs into the chart's Panel from the release URL, updates through the feed, and shows
-  UI-06 for a kind cluster.
-- **P1 Problems**: the operator's `ImagePullFailed` first, as its own PR; then `/servers`,
+  UI-06 for a kind cluster. Still to be seen after the first releases: the install
+  from the release, the update through the feed, and the tabs on a real cluster. The tests use a
+  stand-in gateway.
+- **P1 Problems** (done): the operator's `ImagePullFailed` first, as its own PR; then `/servers`,
   `/servers/{uuid}`, the catalog of §5.3, UI-01, UI-04, UI-05, orphaned servers in UI-06.
 - **P2 Addresses**: `/allocations/check` (§7), UI-07, UI-02.
 - **P3 Room**: `/capacity`, `gateway.clusterRead`, UI-08, UI-09.
 
 P0 and P1 need no new cluster permission and answer the questions tickets are about. Whether P2 and P3
-are worth building is decided after P1, and so are the actions of §6.2.
+are worth building is decided once P0 and P1 have been in use, and so are the actions of §6.2.
 
 ## 9. Open questions
 
 - **Which local backups are gone.** A local backup finished before the current agent pod was created is
   gone, so UI-03 could name the lost ones. Backups that came with an incoming transfer are the
-  exception, since they are older than the pod they lie on. Decided after P0.
+  exception, since they are older than the pod they lie on.
 - **Install cost in the container.** Every plugin install and uninstall runs `yarn install` and
   `yarn build` for the whole Panel (§4.6). The upstream image has `yarn`; how long the build takes on
   the queue worker, how much memory it needs, and whether a failed build leaves the Panel's assets
-  intact is measured in P0.
+  intact is not measured yet.
 - **Pelican Hub listing.** A listing gives in-panel install from Browse. The Hub needs a Discord
   account, reviews every version, installs only free plugins from the Panel, and its terms forbid
   undisclosed remote calls, so the listing has to state that the plugin calls the gateway of each
-  pelican-k8s node with that node's token. Decided after P1, when the plugin does something worth
-  listing.
+  pelican-k8s node with that node's token.
 - **Installing with the chart.** Whether `charts/pelican-panel` should offer to install the plugin: an
   init container placing the release zip's folder in `plugins/` when the version differs, keeping
   `meta` in `plugin.json`, and running `p:plugin:install` only while the plugin is not installed.
