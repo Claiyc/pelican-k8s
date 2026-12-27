@@ -7,8 +7,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
-* An optional Panel plugin, attached to each release. It warns users that local backups can disappear and shows admins on a node's page what will fail because of the setup (docs/panel.md, section 9). It only displays.
-* The gateway answers `GET /api/pelican-k8s/v1/info` for the plugin; `gateway.nodePortRange` tells it about a changed `--service-node-port-range`.
+* An optional Panel plugin, attached to each release (docs/panel.md, section 9). It only displays. Users read on the console page why their server does not start or cannot be reached, and on the Backups page that local backups can disappear. Admins see the servers with a problem above the server list, the details of a server on its Kubernetes tab, and on a node's page what will fail because of the setup and which servers the Panel no longer has.
+* The gateway answers `GET /api/pelican-k8s/v1/info`, `/servers` and `/servers/{uuid}` for the plugin; `gateway.nodePortRange` tells it about a changed `--service-node-port-range`.
 
 ### Changed
 * A game server image that cannot be pulled shows as `GamePodReady=False` with reason `ImagePullFailed` and as a console line, both with the image and the registry's answer. It used to read `Starting`.

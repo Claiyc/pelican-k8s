@@ -30,12 +30,22 @@ class NodeSetup extends Component
         $findings = [];
         try {
             $state = $gateway->state($this->node);
-            $findings = $state->isPelicanK8s() ? SetupFindings::for($this->node, $state->info) : [];
+            $findings = $state->isPelicanK8s() ? SetupFindings::for($this->node, $state->info, $this->orphans($gateway)) : [];
         } catch (Throwable $exception) {
             report($exception);
             $state = null;
         }
 
         return view('pelican-k8s::node-setup', ['state' => $state, 'findings' => $findings]);
+    }
+
+    /** @return array<int, string> names of servers that are on the cluster, but not in the Panel */
+    private function orphans(Gateway $gateway): array
+    {
+        return collect($gateway->fetch($this->node, '/servers')['data']['servers'] ?? [])
+            ->where('orphaned', true)
+            ->map(fn (array $server) => $server['name'] !== '' ? "{$server['name']} ({$server['uuid']})" : $server['uuid'])
+            ->values()
+            ->all();
     }
 }

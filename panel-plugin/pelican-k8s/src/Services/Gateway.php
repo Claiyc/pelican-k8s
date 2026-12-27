@@ -3,14 +3,16 @@
 namespace Claiyc\PelicanK8s\Services;
 
 use App\Models\Node;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Throwable;
 
-/** Asks nodes whether they are pelican-k8s nodes, and remembers the answer. */
+/** Asks nodes whether they are pelican-k8s nodes, remembers the answer, and reads from those that are. */
 class Gateway
 {
-    private const INFO_PATH = '/api/pelican-k8s/v1/info';
+    private const PREFIX = '/api/pelican-k8s/v1';
 
     private const API_VERSION = 1;
 
@@ -18,6 +20,9 @@ class Gateway
     private const FRESH = 300;
 
     private const RETRY = 60;
+
+    /** Seconds an answer of fetch() is used: pages that poll share it. */
+    private const DATA_FRESH = 10;
 
     /** Seconds a page waits for a node at most. */
     private const TIMEOUT = 3;
@@ -59,6 +64,65 @@ class Gateway
     }
 
     /**
+     * Whether the gateway can answer what a feature of the plugin needs. A gateway older than
+     * the plugin lacks some. Goes by the last answer of the node and does not ask it.
+     */
+    public function has(Node $node, string $capability): bool
+    {
+        return in_array($capability, $this->remembered($node)['info']['capabilities'] ?? [], true);
+    }
+
+    /**
+     * Reads from the extension API. Data and error are both null when the gateway does not know
+     * the path or what it names, and for a node that is not a pelican-k8s node.
+     *
+     * @param  string  $path  under the API's prefix, such as /servers
+     * @return array{data: array<string, mixed>|null, error: string|null}
+     */
+    public function fetch(Node $node, string $path): array
+    {
+        $state = $this->state($node);
+        if (!$state->isPelicanK8s() || $state->error !== null) {
+            return ['data' => null, 'error' => $state->error];
+        }
+
+        $key = $this->key($node) . $path;
+        if ($known = cache()->get($key)) {
+            return $known;
+        }
+
+        $answer = ['data' => null, 'error' => null];
+        try {
+            $response = $this->get($node, $path);
+            if ($response->successful()) {
+                $answer['data'] = is_array($data = $response->json()) ? $data : null;
+            } elseif (!$response->notFound()) {
+                $answer['error'] = 'HTTP ' . $response->status();
+            }
+        } catch (Throwable $exception) {
+            $answer['error'] = self::describe($exception);
+            if ($exception instanceof ConnectionException) {
+                // The next pages do not wait for it again.
+                $this->remember($node, $state->info, $answer['error']);
+            }
+        }
+        cache()->put($key, $answer, self::DATA_FRESH);
+
+        return $answer;
+    }
+
+    private function get(Node $node, string $path): Response
+    {
+        return Http::daemon($node)->connectTimeout(self::TIMEOUT)->timeout(self::TIMEOUT)->get(self::PREFIX . $path);
+    }
+
+    private static function describe(Throwable $exception): string
+    {
+        // curl appends a link to its manual and the URL.
+        return Str::limit(preg_replace('/ \(see https:.*$/s', '', $exception->getMessage()), 200);
+    }
+
+    /**
      * @param  array<string, mixed>|null  $last
      * @return array{info: array<string, mixed>|null, error: string|null, until: int}
      */
@@ -66,7 +130,7 @@ class Gateway
     {
         $error = null;
         try {
-            $response = Http::daemon($node)->connectTimeout(self::TIMEOUT)->timeout(self::TIMEOUT)->get(self::INFO_PATH);
+            $response = $this->get($node, '/info');
             $info = $response->json();
             if ($response->successful()) {
                 // Anything else that answers 200 is not a gateway this plugin knows.
@@ -77,12 +141,20 @@ class Gateway
                 $error = 'HTTP ' . $response->status();
             }
         } catch (Throwable $exception) {
-            // curl appends a link to its manual and the URL.
-            $error = Str::limit(preg_replace('/ \(see https:.*$/s', '', $exception->getMessage()), 200);
+            $error = self::describe($exception);
         }
 
+        return $this->remember($node, $last, $error);
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $info
+     * @return array{info: array<string, mixed>|null, error: string|null, until: int}
+     */
+    private function remember(Node $node, ?array $info, ?string $error): array
+    {
         $entry = [
-            'info' => $last,
+            'info' => $info,
             'error' => $error,
             'until' => now()->getTimestamp() + ($error === null ? self::FRESH : self::RETRY),
         ];

@@ -414,9 +414,33 @@ the gateway's caches, and needs no cluster permission beyond what the gateway ha
 | Route | Answer |
 |---|---|
 | `GET /info` | `api_version` (the major version in the path), `version` of the gateway, `capabilities` (what this gateway can answer), `nodes` (`ready`, `total`), `default_class` (`name`, `found`, `exposure_mode`), `address_source` (which source `/api/system/ips` uses: `gateway`, `class`, `metallb` or `nodes`), `node_port_range` (`gateway.nodePortRange`) |
+| `GET /servers` | `servers`: only those with a problem or marked `Orphaned`, each with `uuid`, `name`, its most severe `problem` or `null`, and `orphaned` |
+| `GET /servers/{uuid}` | `404` without a `GameServer`. Otherwise `class`, `phase`, `node` (of the game pod), `problems`, `binding` (what ties the server to a node: a shared LoadBalancer address, or an address of the nodes), `resources` (limits, requests and volume size the class makes of the Panel's limits), `pending` (applies once the server stops), `disk_shrink_refused`, `last_exit`, `last_snapshot`, `snapshot_schedule`, `conditions` |
 
-The plugin recognises a pelican-k8s node by this route: Wings answers `404`. It asks a node at most every
-five minutes, waits at most 3 s, and keeps the last answer when the gateway is down. The browser never
+A `problem` has a `code`, a `severity`, the time `since` when, and the cluster's own `message`. The plugin
+has the texts for the codes. The gateway derives them from the conditions of §7.2:
+
+| Code | Severity | From | After |
+|---|---|---|---|
+| `node_lost` | `danger` | `NodeLost` | |
+| `runtime_class_missing` | `danger` | `RuntimeClassReady=False` while the process is offline | |
+| `address_unusable` | `danger` | `ExposureReady=False`: `PortOutOfRange` | |
+| `image_pull_failed` | `danger` | `GamePodReady=False`: `ImagePullFailed` | |
+| `agent_not_running` | `danger` | `AgentReady=False` | 3 min |
+| `address_not_working` | `danger` | `ExposureReady=False`: `AllocationIPNotOnNode`, `AddressMismatch`, `ServiceError`; `Pending` | `Pending`: 2 min |
+| `no_room` | `warning` | `GamePodReady=False`: `Unschedulable` | 1 min |
+| `storage_not_ready` | `warning` | `VolumeReady=False`; `GamePodReady=False`: `WaitingForVolume` | 5 min |
+| `start_hangs` | `warning` | `GamePodReady=False`: `Starting`, `ShimNotAttached` | 5 min |
+| `out_of_memory` | `warning` | the last exit, until the server is started again | |
+| `moving_to_address` | `info` | `RecreatePending`: `SharedIPNodeMismatch`, `SharedIPPortsOutdated` | |
+
+`GamePodReady` counts only while the server is meant to run, and from the creation of the game pod, since
+the condition is `False` from the moment a server stops. A suspended server has no problems. Every other
+condition is no problem either: after a chart upgrade, for one, each running server has `RecreatePending`.
+
+The plugin recognises a pelican-k8s node by this route: Wings answers `404`. It asks a node for it at
+most every five minutes, waits at most 3 s, and keeps the last answer when the gateway is down. It hides what
+`capabilities` does not list (`setup`: `/info`; `problems`: `/servers`), and uses an answer about servers for 10 s. The browser never
 calls the extension API: the Panel's server does, and the plugin checks the Panel user's permissions
 before it shows anything. The plugin holds no state a server needs, so every feature of pelican-k8s works without it.
 

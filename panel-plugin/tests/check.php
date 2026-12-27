@@ -9,11 +9,12 @@
  *   php check.php list                   the scenario names
  *   php check.php <scenario>
  *
- * The gateway is Laravel's HTTP fake, answering with info.json, which the gateway's own tests
- * compare with what the gateway sends.
+ * The gateway is Laravel's HTTP fake, answering with info.json, servers.json and server.json, which
+ * the gateway's own tests compare with what the gateway sends.
  */
 
 use App\Enums\PluginStatus;
+use App\Enums\ServerState;
 use App\Models\Allocation;
 use App\Models\Backup;
 use App\Models\BackupHost;
@@ -25,10 +26,14 @@ use App\Models\Role;
 use App\Models\Server;
 use App\Models\User;
 use App\Services\Helpers\PluginService;
+use Claiyc\PelicanK8s\Filament\Widgets\ServerProblems;
+use Claiyc\PelicanK8s\Filament\Widgets\StatusBanner;
 use Claiyc\PelicanK8s\Livewire\NodeSetup;
+use Claiyc\PelicanK8s\Livewire\ServerDetails;
 use Claiyc\PelicanK8s\PelicanK8sPlugin;
 use Claiyc\PelicanK8s\Services\Backups;
 use Claiyc\PelicanK8s\Services\Gateway;
+use Filament\Facades\Filament;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory;
@@ -49,6 +54,7 @@ $app->instance('request', Request::create(getenv('APP_URL')));
 $app->make(Kernel::class)->bootstrap();
 
 const LOCAL_WARNING = 'Backups of this server are stored temporarily';
+const IMAGE_BANNER = 'The server\'s Docker image cannot be downloaded.';
 
 function check(bool $ok, string $what): void
 {
@@ -67,16 +73,50 @@ function hasNot(string $html, string $text, string $where): void
     check(!str_contains($html, e($text)), "no \"$text\" on $where");
 }
 
-/** @param array<string, mixed>|int|null $answer changes to info.json, an HTTP status, or null for no answer */
-function gateway(array|int|null $answer): void
+/** @return array<string, mixed> */
+function fixture(string $file): array
 {
-    $info = json_decode(file_get_contents(__DIR__ . '/info.json'), true, flags: JSON_THROW_ON_ERROR);
+    return json_decode(str_replace('1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d', Server::firstOrFail()->uuid, file_get_contents(__DIR__ . "/$file")), true, flags: JSON_THROW_ON_ERROR);
+}
+
+/**
+ * @param  array<string, mixed>|int|null  $answer  changes to info.json, an HTTP status, or null for no answer
+ * @param  array<string, mixed>|int  $server  changes to server.json, or an HTTP status
+ */
+function gateway(array|int|null $answer, array|int $server = []): void
+{
+    $answers = ['/info' => fixture('info.json'), '/servers' => fixture('servers.json'), '/servers/' . Server::firstOrFail()->uuid => fixture('server.json')];
     // One closure: Laravel would call a second one, too, before it picks an answer.
-    Http::fake(fn ($request) => match (true) {
-        $answer === null || !str_ends_with($request->url(), '/api/pelican-k8s/v1/info') => throw new ConnectionException('connection refused'),
-        is_int($answer) => Http::response(['error' => 'x'], $answer),
-        default => Http::response(array_replace_recursive($info, $answer)),
+    Http::fake(function ($request) use ($answer, $server, $answers) {
+        $path = Str::after($request->url(), '/api/pelican-k8s/v1');
+        if ($answer === null || !isset($answers[$path])) {
+            throw new ConnectionException('connection refused');
+        }
+        $changes = match (true) {
+            is_int($answer) => $answer,
+            $path === '/info' => $answer,
+            $path === '/servers' => [],
+            default => $server,
+        };
+
+        return is_int($changes) ? Http::response(['error' => 'x'], $changes) : Http::response(merged($answers[$path], $changes));
     });
+}
+
+/**
+ * Changes keys of nested objects one by one, but replaces lists whole.
+ *
+ * @param  array<string, mixed>  $old
+ * @param  array<string, mixed>  $changes
+ * @return array<string, mixed>
+ */
+function merged(array $old, array $changes): array
+{
+    foreach ($changes as $key => $new) {
+        $old[$key] = is_array($new) && !array_is_list($new) ? merged($old[$key] ?? [], $new) : $new;
+    }
+
+    return $old;
 }
 
 /** The node was detected, and stops answering after the answer has expired. */
@@ -109,6 +149,31 @@ function nodeTab(User $user, Node $node): string
     return Livewire::mount(NodeSetup::class, ['node' => $node]);
 }
 
+/** What the lazy component of the server tab loads. */
+function serverTab(User $user, Server $server): string
+{
+    auth()->guard('web')->setUser($user);
+
+    return Livewire::mount(ServerDetails::class, ['server' => $server]);
+}
+
+/** The banner above the console as the user's browser has it, after it asked the gateway. */
+function banner(User $user, Server $server): string
+{
+    auth()->guard('web')->setUser($user);
+    Filament::setCurrentPanel('server');
+    Filament::setTenant($server, isQuiet: true);
+
+    return Livewire::mount(StatusBanner::class, ['loaded' => true]);
+}
+
+function problemList(User $user): string
+{
+    auth()->guard('web')->setUser($user);
+
+    return Livewire::mount(ServerProblems::class, ['loaded' => true]);
+}
+
 function prepare(string $zip): void
 {
     Artisan::call('migrate', ['--force' => true, '--seed' => true]);
@@ -117,7 +182,7 @@ function prepare(string $zip): void
     $admin->syncRoles(Role::getRootAdmin());
     $support = User::create(['username' => 'support', 'email' => 'support@example.com', 'password' => Str::random(32)]);
     $role = Role::create(['name' => 'Support', 'guard_name' => 'web']);
-    foreach (['viewList node', 'view node'] as $permission) {
+    foreach (['viewList node', 'view node', 'viewList server', 'view server'] as $permission) {
         $role->givePermissionTo(Permission::findOrCreate($permission, 'web'));
     }
     $support->assignRole($role);
@@ -165,6 +230,13 @@ $scenarios = [
         has($html, 'Mounts are assigned to this node', 'the tab');
         hasNot($html, 'does not exist', 'the tab');
         hasNot($html, 'offers the addresses', 'the tab');
+        hasNot($html, 'older than the plugin', 'the tab');
+        has($html, 'One server exists on the cluster, but not in the Panel', 'the tab');
+        has($html, 'left over (00000002-5e6f-4a7b-8c9d-0e1f2a3b4c5d)', 'the tab');
+    },
+    'the node tab reports a gateway older than the plugin' => function (User $admin, User $support, User $owner, Node $node) {
+        gateway(['capabilities' => ['setup']]);
+        has(nodeTab($admin, $node), 'The gateway is older than the plugin', 'the tab');
     },
     'the node tab reports unusable addresses' => function (User $admin, User $support, User $owner, Node $node) {
         gateway(['default_class' => ['exposure_mode' => 'LoadBalancer']]);
@@ -175,9 +247,125 @@ $scenarios = [
         has(nodeTab($admin, $node), 'The default class "default" does not exist', 'the tab');
     },
     'a sound setup shows no findings' => function (User $admin, User $support, User $owner, Node $node) {
-        gateway(['default_class' => ['exposure_mode' => 'LoadBalancer'], 'address_source' => 'class']);
         BackupHost::create(['name' => 's3', 'schema' => 's3', 'configuration' => []])->nodes()->attach($node);
+        Http::fake(fn ($request) => Http::response(str_ends_with($request->url(), '/info')
+            ? merged(fixture('info.json'), ['default_class' => ['exposure_mode' => 'LoadBalancer'], 'address_source' => 'class'])
+            : ['servers' => []]));
         hasNot(nodeTab($admin, $node), 'fi-callout', 'the tab');
+    },
+    'the server tab shows the problems and what the cluster made of the settings' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
+        gateway([]);
+        $server->forceFill(['swap' => 512, 'threads' => '0-1'])->saveQuietly();
+        foreach (["/admin/servers/$server->id", "/admin/servers/$server->id/edit"] as $path) {
+            check(str_contains(page($path, $admin), 'pelican-k8s.server-details'), "the Kubernetes tab on $path");
+        }
+        $html = serverTab($admin, $server);
+        foreach ([
+            'The Docker image cannot be pulled', 'about ImagePullFailed', 'operations.md#troubleshooting',
+            'node-a', 'Shares 10.0.0.5 with one other server and runs where that address is announced',
+            '1.00 GiB', '200%', '50%', '2.00 GiB, also while it is off', 'about ShrinkRefused', 'About TemplateChanged', 'Swap', 'CPU pinning',
+            'Out of memory (exit code 137)', 'Last volume snapshot', 'RecreatePending',
+        ] as $text) {
+            has($html, $text, 'the tab');
+        }
+        hasNot($html, 'Block IO weight', 'the tab');
+    },
+    'the server tab of a healthy server that is off is short' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
+        gateway([], ['problems' => [], 'node' => '', 'binding' => null, 'resources' => null, 'pending' => [], 'disk_shrink_refused' => '', 'last_exit' => null, 'last_snapshot' => null, 'snapshot_schedule' => '', 'conditions' => []]);
+        $html = serverTab($admin, $server);
+        has($html, 'none, the server is off', 'the tab');
+        foreach (['fi-callout', 'Bound by its address', 'What it gets', 'Applies once', 'No effect', 'History'] as $text) {
+            hasNot($html, $text, 'the tab');
+        }
+    },
+    'the server tab says when the server is not on the cluster' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
+        gateway([], 404);
+        has(serverTab($admin, $server), 'This server does not exist on the cluster', 'the tab');
+    },
+    'the server tab says when the gateway is too old' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
+        gateway(['capabilities' => ['setup']], 404);
+        has(serverTab($admin, $server), 'The gateway is too old', 'the tab');
+    },
+    'the server tab says when the gateway is down or fails' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
+        gateway([], 500);
+        has(serverTab($admin, $server), 'HTTP 500', 'the tab');
+        Http::swap(new Factory());
+        gateway(null);
+        Date::setTestNow(now()->addSeconds(11));
+        has(serverTab($admin, $server), 'connection refused', 'the tab');
+        check(app(Gateway::class)->state($node)->error !== null, 'the next pages not to wait for it again');
+    },
+    'the server page of a Wings node has no tab' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
+        gateway(404);
+        hasNot(page("/admin/servers/$server->id/edit", $admin), 'pelican-k8s.server-details', 'the server page');
+    },
+    'the server tab needs the View Kubernetes permission' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
+        gateway([]);
+        hasNot(page("/admin/servers/$server->id", $support), 'pelican-k8s.server-details', 'the server page');
+        Role::where('name', 'Support')->firstOrFail()->givePermissionTo(Permission::findOrCreate('view kubernetes', 'web'));
+        check(ServerDetails::canBeSeenFor($server), 'access with the permission');
+    },
+    'the server list shows servers with problems' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
+        gateway([]);
+        has(page('/admin/servers', $admin), 'pelican-k8s.server-problems', 'the server list');
+        $html = problemList($admin);
+        has($html, 'Servers with problems', 'the list');
+        has($html, 'The Docker image cannot be pulled', 'the list');
+        // The link opens the tab: its key is in the page.
+        check(preg_match("~/admin/servers/$server->id/edit\?tab=([^\"]+)\"~", $html, $link) === 1, 'a link to the server');
+        has(page("/admin/servers/$server->id/edit", $admin), urldecode($link[1]), 'the server page');
+        hasNot($html, 'left over', 'the list');
+    },
+    'the server list needs the View Kubernetes permission for problems' => function (User $admin, User $support) {
+        gateway([]);
+        hasNot(page('/admin/servers', $support), 'pelican-k8s.server-problems', 'the server list');
+    },
+    'the server list looks as before while a gateway is down' => function (User $admin, User $support, User $owner, Node $node) {
+        gatewayGoesDown($node);
+        $html = problemList($admin);
+        hasNot($html, 'Servers with problems', 'the list');
+        has($html, 'display: none', 'the list');
+    },
+    'users read on the console page what is wrong' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
+        gateway([]);
+        $path = "/server/$server->uuid_short/console";
+        $html = page($path, $owner);
+        has($html, 'pelican-k8s.status-banner', $path);
+        // The page itself does not wait for the gateway.
+        hasNot($html, IMAGE_BANNER, $path);
+        $html = banner($owner, $server);
+        has($html, IMAGE_BANNER, 'the banner');
+        hasNot($html, 'about ImagePullFailed', 'the banner');
+    },
+    'the banner is hidden for a healthy server' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
+        gateway([], ['problems' => []]);
+        $html = banner($owner, $server);
+        has($html, 'display: none', 'the banner');
+        hasNot($html, 'fi-callout', 'the banner');
+    },
+    'the banner is hidden for a problem the plugin does not know' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
+        $problem = ['code' => 'new_code', 'severity' => 'danger', 'since' => '2026-01-02T03:04:05Z', 'message' => 'm'];
+        gateway([], ['problems' => [$problem]]);
+        hasNot(banner($owner, $server), 'fi-callout', 'the banner');
+        has(serverTab($admin, $server), 'Problem "new_code"', 'the tab');
+    },
+    'the banner is hidden while the Panel says why a server is unavailable' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
+        gateway([]);
+        $server->forceFill(['status' => ServerState::Suspended])->saveQuietly();
+        hasNot(banner($owner, $server), 'fi-callout', 'the banner');
+    },
+    'the banner is hidden while the gateway is down' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
+        gatewayGoesDown($node);
+        hasNot(banner($owner, $server), 'fi-callout', 'the banner');
+    },
+    'the banner can be switched off' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
+        gateway([]);
+        config()->set('pelican-k8s.status_banner', false);
+        hasNot(page("/server/$server->uuid_short/console", $owner), 'pelican-k8s.status-banner', 'the console page');
+    },
+    'the console page of a Wings node has no banner' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
+        gateway(404);
+        hasNot(page("/server/$server->uuid_short/console", $owner), 'pelican-k8s.status-banner', 'the console page');
     },
     'users are warned about local backups' => function (User $admin, User $support, User $owner, Node $node, Server $server) {
         gateway([]);
@@ -245,19 +433,20 @@ $scenarios = [
         gateway([]);
         has(page('/admin/roles/create', $admin), 'view kubernetes', 'the role editor');
     },
-    'the settings list the nodes and save the toggle' => function (User $admin, User $support, User $owner, Node $node) {
+    'the settings list the nodes and save the toggles' => function (User $admin, User $support, User $owner, Node $node) {
         gateway([]);
         auth()->guard('web')->setUser($admin);
         $plugin = new PelicanK8sPlugin();
-        check(count($plugin->getSettingsForm()) === 3, 'the settings form');
-        check($plugin->getSettingsFormData() === ['backup_warning' => true], 'the warning to be on by default');
+        check(count($plugin->getSettingsForm()) === 4, 'the settings form');
+        check($plugin->getSettingsFormData() === ['status_banner' => true, 'backup_warning' => true], 'both to be on by default');
         // An .env of its own, which the other scenarios do not read.
         $dir = sys_get_temp_dir() . '/settings';
         mkdir($dir);
         touch("$dir/.env");
         app()->useEnvironmentPath($dir);
-        $plugin->saveSettings(['backup_warning' => false]);
-        check(str_contains(file_get_contents("$dir/.env"), 'PELICAN_K8S_BACKUP_WARNING=false'), 'the toggle in .env');
+        $plugin->saveSettings(['status_banner' => true, 'backup_warning' => false]);
+        $env = file_get_contents("$dir/.env");
+        check(str_contains($env, 'PELICAN_K8S_BACKUP_WARNING=false') && str_contains($env, 'PELICAN_K8S_STATUS_BANNER=true'), 'the toggles in .env');
     },
 ];
 
