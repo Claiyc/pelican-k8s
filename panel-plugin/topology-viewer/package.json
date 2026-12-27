@@ -5,7 +5,7 @@
   "type": "module",
   "license": "Apache-2.0",
   "scripts": {
-    "build": "esbuild src/index.js --bundle --minify --format=esm --target=es2022 --loader:.css=text --legal-comments=eof --outfile=../pelican-k8s/resources/dist/topology.js",
+    "build": "esbuild src/index.js --bundle --format=esm --target=es2022 --loader:.css=text --legal-comments=eof --outfile=../pelican-k8s/resources/dist/topology.js",
     "test": "node --test"
   },
   "dependencies": {

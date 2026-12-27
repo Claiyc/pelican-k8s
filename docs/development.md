@@ -103,10 +103,31 @@ it is merged.
 | `internal/gateway/metallb` | the addresses MetalLB hands out, offered in the Panel's allocation form |
 | `internal/gateway/crashwatch` | sets `desired: Stopped` for a server whose process crashed and stayed offline (ARCHITECTURE.md 8.3) |
 | `internal/gateway/wsproxy`, `sftprelay`, `jwtx` | websocket relay, SFTP relay, JWT re-signing |
-| `panel-plugin/pelican-k8s` | the optional Panel plugin (ARCHITECTURE.md 5.10); `hack/package-panel-plugin.sh` packages it for a release |
+| `panel-plugin/pelican-k8s` | the optional Panel plugin (ARCHITECTURE.md 5.10); `hack/package-panel-plugin.sh` packages it for a release, `hack/publish-panel-plugin.sh` puts it on the branch for the Pelican Hub ([below](#panel-plugin-on-the-pelican-hub)) |
 | `panel-plugin/topology-viewer` | the 3D view of the plugin's Topology tab, in JavaScript with three.js. `layout.js` places nodes and pods, `stage.js` draws them, `index.js` is the interface around them. esbuild bundles it into the plugin's `resources/dist/`, which is not committed: `npm ci --ignore-scripts && npm run build` |
 | `test/placement`, `hack/e2e-placement.sh`, `hack/kind-placement.yaml` | the placement suite on kind (Tests above; `Placement` workflow) |
 | `hack/e2e-kind.sh`, `hack/kind-config.yaml` | the contract suite on kind (Tests above; `Contract` workflow) |
+
+## Panel plugin on the Pelican Hub
+
+The [Pelican Hub](https://pelican.dev/plugins) is the marketplace behind Admin → Plugins → *Browse* in
+the Panel. It builds a plugin from a commit of a GitHub branch with `plugin.json` at its root. Each
+release that is not a pre-release pushes the packaged plugin to the branch `pelican-hub`, with the Hub's
+update feed as `update_url`; the zip on the GitHub release keeps the feed on GitHub. A release that
+changes nothing in the plugin, or is older than the version on the branch, adds no commit, so the newest
+commit is always the version to submit. The branch is generated: change `panel-plugin/`, not the branch,
+and never rewrite it, since the Hub refers to its commits.
+
+The Hub's listing uses the repository `https://github.com/Claiyc/pelican-k8s`, the branch `pelican-hub`
+and the slug `pelican-k8s`, which has to equal the plugin's id. Its text is
+`panel-plugin/pelican-k8s/README.md`, whose links are absolute for that reason. To release a version
+there, sync it from GitHub on the Hub and submit it with a changelog; the Hub's team reviews it before
+Panels can install it.
+
+The Hub refuses PHP that runs processes or writes files by itself, and its
+[terms](https://pelican.dev/tos) forbid obfuscated code and undisclosed remote calls. So the 3D view is
+bundled without minifying, and a new remote call has to be named in the README. `test/panelplugin` checks
+what can be checked here.
 
 ## Dependencies, security and quality
 

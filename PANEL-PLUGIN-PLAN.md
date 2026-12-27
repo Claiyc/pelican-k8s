@@ -188,7 +188,7 @@ version is the pelican-k8s version.
 |---|---|---|
 | GitHub release (P0) | Admin → Plugins → Import, either from URL (the release asset URL; the Panel requires the URL to end in `.zip`) or by uploading the zip, then Install | Import checks no checksum; each release has a `.sha256` file, and docs/panel.md the command to check it before uploading |
 | Update feed (P0) | The Panel shows Update in its plugin list when the feed offers a newer version | The Panel checks `sha256` when the feed has it; the feed always has it |
-| Pelican Hub (open, §9) | Admin → Plugins → Browse, install from the Hub | The Hub requires a checksum and HTTPS for in-panel installs |
+| Pelican Hub (branch ready, listing open, §9) | Admin → Plugins → Browse, install from the Hub, which builds the plugin from the branch `pelican-hub` (docs/development.md) | The Hub's feed has a checksum, and the Panel installs nothing from the Hub without one |
 | `charts/pelican-panel` (open, §9) | a chart value installs the plugin with the Panel | |
 
 The official plugin repository (`pelican/plugins`) accepts no new plugins, so it is no channel.
@@ -666,10 +666,11 @@ are worth building is decided once P0 and P1 have been in use, and so are the ac
   `yarn build` for the whole Panel (§4.6). The upstream image has `yarn`; how long the build takes on
   the queue worker, how much memory it needs, and whether a failed build leaves the Panel's assets
   intact is not measured yet.
-- **Pelican Hub listing.** A listing gives in-panel install from Browse. The Hub needs a Discord
-  account, reviews every version, installs only free plugins from the Panel, and its terms forbid
-  undisclosed remote calls, so the listing has to state that the plugin calls the gateway of each
-  pelican-k8s node with that node's token.
+- **Pelican Hub listing.** A listing gives in-panel install from Browse. Each release prepares the
+  branch the Hub builds from (docs/development.md). Creating the listing needs a Discord account with
+  GitHub connected, and the Hub's team reviews every version. Whether they accept a branch of this
+  repository, rather than a repository of its own, shows with the first submission. The Hub's feed has
+  only the key `"*"`, so it cannot offer older Panels an older plugin version.
 - **Installing with the chart.** Whether `charts/pelican-panel` should offer to install the plugin: an
   init container placing the release zip's folder in `plugins/` when the version differs, keeping
   `meta` in `plugin.json`, and running `p:plugin:install` only while the plugin is not installed.
