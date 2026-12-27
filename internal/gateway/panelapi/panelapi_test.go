@@ -1316,7 +1316,7 @@ func TestCORS(t *testing.T) {
 	f.create()
 	f.addPod()
 	f.h.Cfg.AllowedOrigins = []string{"https://other.example.com"}
-	request := func(method, path, origin, token string) *http.Response {
+	request := func(method, path, origin, token string) (int, http.Header) {
 		t.Helper()
 		req, err := http.NewRequest(method, f.srv.URL+path, http.NoBody)
 		if err != nil {
@@ -1330,8 +1330,8 @@ func TestCORS(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_ = res.Body.Close()
-		return res
+		defer res.Body.Close()
+		return res.StatusCode, res.Header
 	}
 	panelURL := f.h.Cfg.PanelURL
 	for _, tc := range []struct {
@@ -1345,16 +1345,16 @@ func TestCORS(t *testing.T) {
 		{"allowed origin", http.MethodGet, "/api/system", "https://other.example.com", "", http.StatusUnauthorized, "https://other.example.com"},
 		{"foreign origin", http.MethodGet, "/api/system", "https://evil.example.com", "", http.StatusUnauthorized, panelURL},
 	} {
-		res := request(tc.method, tc.path, tc.origin, tc.token)
-		if got := res.Header.Values("Access-Control-Allow-Origin"); res.StatusCode != tc.status || len(got) != 1 || got[0] != tc.allow {
-			t.Errorf("%s: HTTP %d, allowed origins %q, want %d and %q", tc.name, res.StatusCode, got, tc.status, tc.allow)
+		status, header := request(tc.method, tc.path, tc.origin, tc.token)
+		if got := header.Values("Access-Control-Allow-Origin"); status != tc.status || len(got) != 1 || got[0] != tc.allow {
+			t.Errorf("%s: HTTP %d, allowed origins %q, want %d and %q", tc.name, status, got, tc.status, tc.allow)
 		}
 	}
 	if len(f.calls()) != 1 {
 		t.Fatalf("calls to the agent: %v", f.calls())
 	}
 	f.h.Cfg.AllowedOrigins = []string{"*"}
-	if got := request(http.MethodGet, "/api/system", "https://any.example.com", "").Header.Get("Access-Control-Allow-Origin"); got != "*" {
-		t.Fatalf("any origin: %q", got)
+	if _, header := request(http.MethodGet, "/api/system", "https://any.example.com", ""); header.Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("any origin: %v", header)
 	}
 }
