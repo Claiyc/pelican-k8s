@@ -14,6 +14,9 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 * A game server image that cannot be pulled shows as `GamePodReady=False` with reason `ImagePullFailed` and as a console line, both with the image and the registry's answer. It used to read `Starting`.
 
+### Fixed
+* The gateway sends the CORS headers Wings sends and answers preflight requests. Without them the Panel showed "Node is not reachable from your browser" on a working node, and the browser refused file uploads to it.
+
 ## [2.8.0] - 2026-12-25
 
 ### Upgrade notes

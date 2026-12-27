@@ -204,6 +204,11 @@ Server-scoped routes are proxied **by prefix**: anything under `/api/servers/:s/
 not intercept is forwarded to the agent unchanged. Every `/api/servers/:s*` route answers `404` when no
 `GameServer` exists for `:s`.
 
+Every answer carries Wings' CORS headers, allowing the Panel's URL and `gateway.allowedOrigins`, and
+`OPTIONS` requests get `204`: the Panel's pages upload files to the node from the browser and check
+from there whether it is reachable. They replace those of a proxied agent, which does not know the
+Panel's URL.
+
 | Route(s) | Handling at gateway |
 |---|---|
 | `POST /api/update` | `200 {"applied": false}` (configuration comes from Helm) |
