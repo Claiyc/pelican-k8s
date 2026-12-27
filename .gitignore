@@ -1,5 +1,7 @@
 /bin/
 /dist/
+/panel-plugin/topology-viewer/node_modules/
+/panel-plugin/pelican-k8s/resources/dist/
 *.test
 *.out
 coverage.*

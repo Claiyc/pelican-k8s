@@ -213,6 +213,7 @@ not intercept is forwarded to the agent unchanged. Every `/api/servers/:s*` rout
 | `DELETE /api/system/docker/image/prune` | `{"ImagesDeleted": null, "SpaceReclaimed": 0}` |
 | `GET /api/system/ips` | The first non-empty source: `gateway.externalIPs`, the default class's `exposure.externalIPs`, MetalLB `IPAddressPool` addresses (`gateway.metallb.discoverPools`; at most `maxAddresses`, cached for a minute), the nodes' external and internal addresses |
 | `GET /api/pelican-k8s/v1/info` | The extension API for the Panel plugin (§5.10) |
+| `GET /api/pelican-k8s/v1/topology` | The same: nodes, agent pods and game pods (§5.10) |
 | `GET /api/system/utilization` | Totals are the summed node allocatable memory and ephemeral storage; usage is the sum of the servers' `status.usage` |
 | `GET /api/servers` | List from CRs plus the state cache, polling at most 16 agents at a time for at most 3 s (§5.8) |
 | `POST /api/servers` | Server create flow (§8.1); spec only. For an existing CR: sync plus a new install generation (not a reinstall) |
@@ -414,9 +415,11 @@ the gateway's caches, and needs no cluster permission beyond what the gateway ha
 | Route | Answer |
 |---|---|
 | `GET /info` | `api_version` (the major version in the path), `version` of the gateway, `capabilities` (what this gateway can answer), `nodes` (`ready`, `total`), `default_class` (`name`, `found`, `exposure_mode`), `address_source` (which source `/api/system/ips` uses: `gateway`, `class`, `metallb` or `nodes`), `node_port_range` (`gateway.nodePortRange`) |
+| `GET /topology` (capability `topology`) | `nodes` (`name`, `ready`, `schedulable`: false when cordoned, `memory_bytes`: allocatable) and `servers` (`uuid`, `name`, `state`, and for `agent` and `game` the pod, `null` without one: `node`, empty until it is scheduled, `memory_bytes`: the requests of its containers, and `ready`, `reason`, `message` of the `GameServer`'s `AgentReady` or `GamePodReady` condition). Pods of other workloads are not in it |
 
-The plugin recognises a pelican-k8s node by this route: Wings answers `404`. It asks a node at most every
-five minutes, waits at most 3 s, and keeps the last answer when the gateway is down. The browser never
+The plugin recognises a pelican-k8s node by `GET /info`: Wings answers `404`. It asks a node at most every
+five minutes and keeps the last answer when the gateway is down. The other routes it asks only while a page
+shows their content, at most every ten seconds. It waits at most 3 s for any of them. The browser never
 calls the extension API: the Panel's server does, and the plugin checks the Panel user's permissions
 before it shows anything. The plugin holds no state a server needs, so every feature of pelican-k8s works without it.
 

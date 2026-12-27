@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 * An optional Panel plugin, attached to each release. It warns users that local backups can disappear and shows admins on a node's page what will fail because of the setup (docs/panel.md, section 9). It only displays.
+* The plugin's *Topology* tab on a node's page: an interactive 3D view of which Kubernetes node each server and its agent run on, refreshed every 10 seconds, from the gateway's new `GET /api/pelican-k8s/v1/topology`.
 * The gateway answers `GET /api/pelican-k8s/v1/info` for the plugin; `gateway.nodePortRange` tells it about a changed `--service-node-port-range`.
 
 ## [2.8.0] - 2026-12-25
