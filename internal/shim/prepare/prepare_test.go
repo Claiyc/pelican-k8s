@@ -72,8 +72,8 @@ func TestLayout(t *testing.T) {
 		t.Fatalf("machine-id %q %v", mid, err)
 	}
 	st, err := os.Stat(l.Bin)
-	if err != nil || st.Mode().Perm() != 0o111 || st.Size() == 0 {
-		t.Fatalf("shim binary not copied execute-only: %v %v", st, err)
+	if err != nil || st.Mode().Perm() != 0o555 || st.Size() == 0 {
+		t.Fatalf("shim binary not copied readable and executable (gVisor reads a binary to load it): %v %v", st, err)
 	}
 	if err := (Layout{Data: dir}).Run(); err == nil {
 		t.Fatal("expected error without uuid")
@@ -147,6 +147,33 @@ func TestProbe(t *testing.T) {
 	forced := Probe{Root: t.TempDir(), ArgvOut: filepath.Join(out, "argv2"), Argv: []string{"/usr/bin/tini", "--", "/x"}}
 	if err := forced.Run(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The install script gets TERM=xterm, as Wings' installer container with a TTY
+// does, unless the Job's environment sets TERM.
+func TestInstallRunTerm(t *testing.T) {
+	for _, tc := range []struct{ name, jobEnv, want string }{
+		{name: "default", want: "term:xterm:"},
+		{name: "job", jobEnv: "vt100", want: "term:vt100:"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.jobEnv != "" {
+				t.Setenv("TERM", tc.jobEnv)
+			} else {
+				t.Setenv("TERM", "")
+				os.Unsetenv("TERM")
+			}
+			dir := t.TempDir()
+			r := InstallRun{Argv: []string{"/bin/sh", "-c", `echo "term:${TERM:-none}:"`}, LogFile: filepath.Join(dir, "log"), ExitFile: filepath.Join(dir, "exit"), Stdout: os.Stderr}
+			if _, err := r.Run(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			log, _ := os.ReadFile(r.LogFile)
+			if !strings.Contains(string(log), tc.want) {
+				t.Fatalf("script saw %q, want %q", log, tc.want)
+			}
+		})
 	}
 }
 

@@ -248,6 +248,54 @@ func TestReconcileResizeDeferredAndSettled(t *testing.T) {
 	}
 }
 
+// A resize the kubelet failed to apply (the runtime cannot update a running
+// container) needs a new game pod; a deferred one keeps waiting in place.
+func TestReconcileResizeErrorNeedsRecreate(t *testing.T) {
+	h := newPodHarness(t, true, newClass(), interceptor.Funcs{})
+	h.pod.Status.Conditions = append(h.pod.Status.Conditions, corev1.PodCondition{
+		Type: corev1.PodResizeInProgress, Status: corev1.ConditionTrue, Reason: corev1.PodReasonError, Message: "UpdateContainerResources: not implemented",
+	})
+	if !h.r.reconcileResize(h.s, h.pod) {
+		t.Fatal("a failed in-place resize must ask for a recreate")
+	}
+	c := condition(h.s, v1alpha1.ConditionResizePending)
+	if c == nil || c.Status != metav1.ConditionTrue || c.Reason != "ResizeError" || !strings.Contains(c.Message, "not implemented") {
+		t.Fatalf("condition %+v", c)
+	}
+}
+
+// A resize still pending is newer than a failed one: it keeps waiting in place.
+func TestReconcileResizeErrorWithPendingResizeWaits(t *testing.T) {
+	h := newPodHarness(t, true, newClass(), interceptor.Funcs{})
+	h.pod.Status.Conditions = append(h.pod.Status.Conditions,
+		corev1.PodCondition{Type: corev1.PodResizeInProgress, Status: corev1.ConditionTrue, Reason: corev1.PodReasonError, Message: "old failure"},
+		corev1.PodCondition{Type: corev1.PodResizePending, Status: corev1.ConditionTrue, Reason: corev1.PodReasonDeferred},
+	)
+	if h.r.reconcileResize(h.s, h.pod) {
+		t.Fatal("a pending resize must not be recreated for an older failure")
+	}
+	if c := condition(h.s, v1alpha1.ConditionResizePending); c == nil || c.Reason == "ResizeError" {
+		t.Fatalf("condition %+v", c)
+	}
+}
+
+// An error the kubelet reported for an older pod generation belongs to an
+// earlier resize: the one just patched has not been tried yet.
+func TestReconcileResizeErrorOfAnOlderGenerationWaits(t *testing.T) {
+	h := newPodHarness(t, true, newClass(), interceptor.Funcs{})
+	h.pod.Generation = 3
+	h.pod.Status.Conditions = append(h.pod.Status.Conditions, corev1.PodCondition{
+		Type: corev1.PodResizeInProgress, Status: corev1.ConditionTrue, Reason: corev1.PodReasonError, ObservedGeneration: 2, Message: "old failure",
+	})
+	if h.r.reconcileResize(h.s, h.pod) {
+		t.Fatal("an error of an earlier resize must not recreate the pod")
+	}
+	h.pod.Status.Conditions[len(h.pod.Status.Conditions)-1].ObservedGeneration = 3
+	if !h.r.reconcileResize(h.s, h.pod) {
+		t.Fatal("an error of the current resize asks for a new pod")
+	}
+}
+
 func TestReconcileResizeApplies(t *testing.T) {
 	h := newPodHarness(t, true, newClass(), interceptor.Funcs{})
 	h.updateGS(func(gs *v1alpha1.GameServer) {
@@ -521,8 +569,14 @@ func TestGamePodReadyReasons(t *testing.T) {
 			h.pod.Spec.NodeName = ""
 			h.pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable, Message: "0/3 nodes are available"}}
 		}, "Unschedulable"},
-		"agent not ready":   {func(h *podHarness) { h.s.agentPod.Status.ContainerStatuses[0].Ready = false }, "AgentNotReady"},
-		"not running":       {func(h *podHarness) { h.pod.Status.ContainerStatuses = nil }, "Starting"},
+		"agent not ready": {func(h *podHarness) { h.s.agentPod.Status.ContainerStatuses[0].Ready = false }, "AgentNotReady"},
+		"not running":     {func(h *podHarness) { h.pod.Status.ContainerStatuses = nil }, "Starting"},
+		"image not pulled": {func(h *podHarness) {
+			h.pod.Status.ContainerStatuses = []corev1.ContainerStatus{waitingContainer(render.GameContainer, "ImagePullBackOff", "")}
+		}, "ImagePullFailed"},
+		"creating the container": {func(h *podHarness) {
+			h.pod.Status.ContainerStatuses = []corev1.ContainerStatus{waitingContainer(render.GameContainer, "ContainerCreating", "")}
+		}, "Starting"},
 		"shim not attached": {func(h *podHarness) { h.agent.shimPod = "" }, "ShimNotAttached"},
 		"other pod's shim":  {func(h *podHarness) { h.agent.shimPod = "old" }, "ShimNotAttached"},
 		"ready":             {func(h *podHarness) {}, "Ready"},
@@ -659,4 +713,38 @@ func TestGameReplicas(t *testing.T) {
 			t.Fatalf("err %v", err)
 		}
 	})
+}
+
+func waitingContainer(name, reason, msg string) corev1.ContainerStatus {
+	return corev1.ContainerStatus{Name: name, Image: "example.com/" + name + ":1", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: reason, Message: msg}}}
+}
+
+func TestImagePullFailure(t *testing.T) {
+	const cause = "not found"
+	game := func(reason, msg string) corev1.PodStatus {
+		return corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{waitingContainer("game", reason, msg)}}
+	}
+	for name, tc := range map[string]struct {
+		status corev1.PodStatus
+		want   string
+	}{
+		"failed attempt": {game("ErrImagePull", cause), "example.com/game:1: not found"},
+		"between attempts, same text": {
+			game("ImagePullBackOff", `Back-off pulling image "example.com/game:1": ErrImagePull: `+cause), "example.com/game:1: not found",
+		},
+		"no message":   {game("InvalidImageName", ""), "example.com/game:1: InvalidImageName"},
+		"crash loop":   {game("CrashLoopBackOff", "back-off"), ""},
+		"initializing": {game("PodInitializing", ""), ""},
+		"running":      {corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "game", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}}, ""},
+		"init container": {corev1.PodStatus{
+			InitContainerStatuses: []corev1.ContainerStatus{waitingContainer("probe", "ErrImagePull", cause)},
+			ContainerStatuses:     []corev1.ContainerStatus{waitingContainer("game", "PodInitializing", "")},
+		}, "example.com/probe:1: not found"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := imagePullFailure(&corev1.Pod{Status: tc.status}); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
 }

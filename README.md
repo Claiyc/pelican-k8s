@@ -49,7 +49,7 @@ a way to expose the gateway: an Ingress or Route for its API, a `NodePort` or
 ([docs/panel.md](docs/panel.md) has the details).
 
 ```bash
-helm install pelican-panel oci://ghcr.io/claiyc/pelican-k8s/charts/pelican-panel --version 0.1.6 \
+helm install pelican-panel oci://ghcr.io/claiyc/pelican-k8s/charts/pelican-panel --version 0.1.9 \
   -n pelican --create-namespace \
   --set panel.url=https://panel.example.com \
   --set ingress.enabled=true --set 'ingress.hosts[0].host=panel.example.com'
@@ -70,7 +70,7 @@ kubectl -n pelican exec deploy/pelican-panel -- php artisan p:user:make --admin=
 **3. Install pelican-k8s.**
 
 ```bash
-helm install pelican-k8s oci://ghcr.io/claiyc/pelican-k8s/charts/pelican-k8s --version 2.4.0 \
+helm install pelican-k8s oci://ghcr.io/claiyc/pelican-k8s/charts/pelican-k8s --version 2.8.0 \
   -n pelican-system --create-namespace \
   --set gateway.panelURL=https://panel.example.com \
   --set gateway.nodeTokenID=<token_id> --set gateway.nodeToken=<token> \
@@ -97,17 +97,16 @@ kubectl -n pelican-servers describe gameserver gs-<uuid>   # conditions and even
 | [docs/operations.md](docs/operations.md) | Day-2: inspecting servers, upgrades, backups and snapshots, troubleshooting |
 | [docs/compatibility.md](docs/compatibility.md) | Wings feature parity and tested platforms |
 | [docs/security.md](docs/security.md) | Trust boundaries, tokens, pod security, network policies |
-| [docs/development.md](docs/development.md) | Building, testing, the code map, the Wings fork and its hooks, release process |
+| [docs/development.md](docs/development.md) | Building, testing, the code map, Wings and its hooks, release process |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How the system works: components, resources, flows, security |
 | [docs/wings-panel-contract.md](docs/wings-panel-contract.md) | Wings ⇄ Panel protocol reference |
 
 ## How it relates to Wings
 
 The agent imports [Wings](https://github.com/pelican/wings) as a Go module and
-plugs into it through a few opt-in hooks, kept on a branch of the
-[Claiyc/wings](https://github.com/Claiyc/wings) fork. CI checks compatibility
-with the pinned Wings on every run and with the tip of that branch every
-night. [docs/development.md](docs/development.md#wings-as-a-dependency) has
+plugs into it through a few opt-in hooks, all of them in upstream Wings. CI
+checks compatibility with the pinned Wings on every run and with upstream
+`main` every night. [docs/development.md](docs/development.md#wings-as-a-dependency) has
 the details.
 
 ## Contributing

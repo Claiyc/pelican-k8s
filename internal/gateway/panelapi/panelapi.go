@@ -14,6 +14,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	googleuuid "github.com/google/uuid"
@@ -28,6 +29,7 @@ import (
 	"github.com/Claiyc/pelican-k8s/internal/gateway/panel"
 	"github.com/Claiyc/pelican-k8s/internal/gateway/serversync"
 	"github.com/Claiyc/pelican-k8s/internal/gateway/store"
+	"github.com/Claiyc/pelican-k8s/internal/httpserver"
 	"github.com/Claiyc/pelican-k8s/internal/operator/settings"
 	"github.com/Claiyc/pelican-k8s/internal/version"
 )
@@ -76,6 +78,10 @@ func (h *Handler) Routes() http.Handler {
 	}))
 	mux.HandleFunc("GET /api/system/ips", auth(h.systemIPs))
 	mux.HandleFunc("GET /api/system/utilization", auth(h.utilization))
+	mux.HandleFunc("GET "+extensionPrefix+"/info", auth(h.extensionInfo))
+	mux.HandleFunc("GET "+extensionPrefix+"/servers", auth(h.extensionServers))
+	mux.HandleFunc("GET "+extensionPrefix+"/servers/{uuid}", auth(h.extensionServer))
+	mux.HandleFunc("GET "+extensionPrefix+"/topology", auth(h.extensionTopology))
 	mux.HandleFunc("GET /api/servers", auth(h.listServers))
 	mux.HandleFunc("POST /api/servers", auth(h.createServer))
 	mux.HandleFunc("DELETE /api/transfers/{server}", auth(h.unsupported))
@@ -126,6 +132,7 @@ func (h *Handler) requireNodeToken(next http.HandlerFunc) http.HandlerFunc {
 			writeError(w, http.StatusForbidden, "You are not authorized to access this endpoint.")
 			return
 		}
+		httpserver.ClearDeadlines(w)
 		next(w, r)
 	}
 }
@@ -184,6 +191,8 @@ func (h *Handler) transfers(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "Forbidden.")
 		return
 	}
+	// The body is the whole server archive.
+	httpserver.ClearDeadlines(w)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), TransferCallTimeout)
 	defer cancel()
 	created, err := h.Sync.AdoptForTransfer(ctx, uuid)
@@ -295,28 +304,7 @@ func (h *Handler) diagnostics(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) systemIPs(w http.ResponseWriter, r *http.Request) {
-	ips := h.Cfg.ExternalIPs
-	if len(ips) == 0 {
-		cls, err := h.Store.Class(r.Context(), nil)
-		if err == nil {
-			ips = cls.Spec.Exposure.ExternalIPs
-		}
-	}
-	if len(ips) == 0 && h.Pools != nil {
-		ips = h.Pools.Addresses(r.Context())
-	}
-	if len(ips) == 0 {
-		nodes := &corev1.NodeList{}
-		if err := h.Store.Client.List(r.Context(), nodes); err == nil {
-			for _, n := range nodes.Items {
-				for _, a := range n.Status.Addresses {
-					if a.Type == corev1.NodeExternalIP || a.Type == corev1.NodeInternalIP {
-						ips = append(ips, a.Address)
-					}
-				}
-			}
-		}
-	}
+	ips, _ := h.addresses(r.Context())
 	if ips == nil {
 		ips = []string{}
 	}
@@ -366,10 +354,12 @@ func (h *Handler) fallbackState(ctx context.Context, gs *v1alpha1.GameServer) ma
 	}
 }
 
-func (h *Handler) serverState(ctx context.Context, gs *v1alpha1.GameServer) json.RawMessage {
+// serverState asks the agent for the server's state, polling it within poll,
+// and otherwise answers from the GameServer, reading it within ctx.
+func (h *Handler) serverState(ctx, poll context.Context, gs *v1alpha1.GameServer) json.RawMessage {
 	t, err := h.Agents.Resolve(ctx, gs.Spec.Panel.UUID)
 	if err == nil {
-		if body, err := h.Agents.State(ctx, t, false); err == nil {
+		if body, err := h.Agents.State(poll, t, false); err == nil && json.Valid(body) {
 			return body
 		}
 	}
@@ -377,16 +367,40 @@ func (h *Handler) serverState(ctx context.Context, gs *v1alpha1.GameServer) json
 	return b
 }
 
+// The Panel lists a node's servers in one GET /api/servers with a 5 s limit
+// (DaemonServerRepository::getAllDetails) and marks the whole node unreachable
+// when it is not answered in time. The agents are therefore polled a few at a
+// time, and once listBudget has passed the servers not polled yet are answered
+// from their GameServers.
+var (
+	listParallel = 16
+	listBudget   = 3 * time.Second
+)
+
 func (h *Handler) listServers(w http.ResponseWriter, r *http.Request) {
-	list, err := h.Store.List(r.Context())
+	ctx := r.Context()
+	list, err := h.Store.List(ctx)
 	if err != nil {
 		writeError(w, 500, err.Error())
 		return
 	}
-	out := make([]json.RawMessage, 0, len(list))
+	poll, cancel := context.WithTimeout(ctx, listBudget)
+	defer cancel()
+	out := make([]json.RawMessage, len(list))
+	slots := make(chan struct{}, max(listParallel, 1))
+	var wg sync.WaitGroup
 	for i := range list {
-		out = append(out, h.serverState(r.Context(), &list[i]))
+		wg.Go(func() {
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			case <-poll.Done():
+				// A cached state is still served; a poll would fail at once.
+			}
+			out[i] = h.serverState(ctx, poll, &list[i])
+		})
 	}
+	wg.Wait()
 	writeJSON(w, 200, out)
 }
 
@@ -397,7 +411,7 @@ func (h *Handler) getServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write(h.serverState(r.Context(), gs))
+	_, _ = w.Write(h.serverState(r.Context(), r.Context(), gs))
 }
 
 func (h *Handler) createServer(w http.ResponseWriter, r *http.Request) {
@@ -610,14 +624,16 @@ const (
 // (sourceBackupToken); the Panel's carry its own URL.
 const gatewayIssuer = "pelican-k8s-gateway"
 
-// issuedNow returns the claims with iat and nbf set to now.
+// issuedNow returns the claims with iat set to now and nbf jwtx.NotBeforeSkew
+// before it.
 func issuedNow(raw json.RawMessage) json.RawMessage {
 	var claims map[string]json.RawMessage
 	if json.Unmarshal(raw, &claims) != nil {
 		return raw
 	}
-	now, _ := json.Marshal(time.Now().Unix())
-	claims["iat"], claims["nbf"] = now, now
+	now := time.Now()
+	claims["iat"], _ = json.Marshal(now.Unix())
+	claims["nbf"], _ = json.Marshal(now.Add(-jwtx.NotBeforeSkew).Unix())
 	out, _ := json.Marshal(claims) // values decoded from JSON
 	return out
 }
@@ -701,7 +717,7 @@ func (h *Handler) sourceBackupToken(server, backup string) string {
 	// Neither can fail: the claims are strings and numbers, and HS256 signs
 	// any valid JSON payload.
 	raw, _ := json.Marshal(map[string]any{
-		"iss": gatewayIssuer, "iat": now.Unix(), "nbf": now.Unix(), "exp": now.Add(sourceBackupTTL).Unix(),
+		"iss": gatewayIssuer, "iat": now.Unix(), "nbf": now.Add(-jwtx.NotBeforeSkew).Unix(), "exp": now.Add(sourceBackupTTL).Unix(),
 		"jti": googleuuid.NewString(), "unique_id": googleuuid.NewString(),
 		"server_uuid": server, "backup_uuid": backup, "scope": backupDownloadScope,
 	})
@@ -808,6 +824,8 @@ func (h *Handler) signedProxy(scope string, refreshOwn bool) http.HandlerFunc {
 			writeError(w, http.StatusNotFound, "The requested resource was not found on this server.")
 			return
 		}
+		// Uploads and downloads take as long as the file needs.
+		httpserver.ClearDeadlines(w)
 		t, err := h.Agents.Wait(r.Context(), claims.ServerUUID)
 		if err != nil {
 			h.agentUnavailable(w, err)

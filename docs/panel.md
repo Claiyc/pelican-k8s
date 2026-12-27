@@ -17,7 +17,7 @@ No separate worker/scheduler Deployment is needed or wanted.
 
 ```
 charts/pelican-panel/
-  Chart.yaml            name pelican-panel, version 0.1.6, appVersion v1.0.0-rc.4
+  Chart.yaml            name pelican-panel, version 0.1.9, appVersion v1.0.1
   values.yaml           fully commented defaults
   values.schema.json    types, allowed values and defaults of every value, checked by Helm
   README.md             every value documented
@@ -314,6 +314,20 @@ in the ConfigMap silently wins over the UI. Keep the ConfigMap minimal if you
 want to manage a setting from the web UI - or manage it in `panel.extraEnv` and
 treat the UI field as read-only.
 
+### Eggs and webhooks on private addresses
+
+The Panel downloads eggs from a URL (imports and the daily update check) and
+delivers webhooks only when the host resolves to public addresses. An egg
+repository or webhook receiver inside the cluster or on the local network has to
+be listed, by host name, address or CIDR range, separated by commas:
+
+```yaml
+panel:
+  extraEnv:
+    APP_EGG_ALLOWED_HOSTS: "git.example.lan"
+    APP_WEBHOOK_ALLOWED_HOSTS: "n8n.automation.svc,hooks.example.lan"
+```
+
 ---
 
 ## 8. Connecting the node
@@ -327,3 +341,66 @@ The gateway sends SFTP passwords and the node token to that URL, so it logs a
 warning at startup when the URL is plain `http://`; use `https://` unless the
 Panel runs in the same cluster. It follows a Panel redirect only to the same
 host, and each hop keeps its scheme or goes from `http` to `https`.
+
+## 9. The pelican-k8s plugin (optional)
+
+A Panel plugin that shows, on the Panel's own pages, what only the cluster
+knows. It displays and changes nothing: neither the cluster nor any Panel data.
+It needs Panel `v1.0.1` or a later 1.x, and works with any Panel deployment.
+
+| Where | What |
+|---|---|
+| Server → Console | Tells users why their server does not start or cannot be reached, for example because no node has room for it, its image cannot be pulled or its address does not work, and whether to wait or to ask an administrator |
+| Server → Backups | Tells users that the server's backups are stored temporarily, when they use the local adapter ([operations.md](operations.md#backups)) |
+| Admin → Servers | The servers with a problem, above the list |
+| Admin → Servers → a server → Kubernetes | Its problems with the cluster's message and what to do, the Kubernetes node it runs on and why, what its class makes of the limits, changes that wait for the next stop, Panel settings without effect, the last exit and volume snapshot, and the conditions |
+| Admin → Nodes → a node → Kubernetes | The gateway's version, ready Kubernetes nodes, and what will fail because of the setup: local backups, a missing default class, node addresses offered for LoadBalancer allocations, user allocation ports outside the NodePort range, Panel mounts. Also servers that are on the cluster but that the Panel does not list on this node, for those who may see the server list |
+| Admin → Nodes → a node → Topology | A 3D view of the Kubernetes nodes with the servers and agents on them ([below](#topology)) |
+| Admin → Plugins → Pelican K8s → Settings | Which nodes are pelican-k8s nodes; switches for the console banner and the backup warning |
+| Admin → Roles | The permission *Kubernetes → View*, which the tabs and the problem list need besides access to the node or server; *Topology* also needs *Server → View List*, since it names the servers. Root admins have it |
+
+Nodes that run Docker Wings, and their servers, look as they did before. A
+healthy server shows nothing on the console page or above the server list.
+
+### Topology
+
+Each platform is a Kubernetes node. A block is a game pod, as high as the memory
+it reserves compared with the largest server; a small cylinder is an agent pod,
+which also runs while its server is off. A line joins the two when they run on
+different nodes. Pods that no node has room for stand on a platform of their
+own, *Waiting for a node*. A yellow edge marks a cordoned node, a red one a node
+that is not ready.
+
+Drag to turn the view, right-drag to move it, and hold Ctrl (⌘ on a Mac) with the
+mouse wheel to zoom. Click a node or a server for its details, and for a server
+also why it does not run and a link to its page. The view refreshes every 10
+seconds, and a server that starts on another node moves there.
+
+It shows only the pods of pelican-k8s, so the memory it adds up is not all that
+is in use on a node. Without WebGL, *Show as a list* has the same content.
+
+### Install
+
+1. Download `pelican-k8s-panel-plugin-<version>.zip` and its `.sha256` from the
+   [latest release](https://github.com/Claiyc/pelican-k8s/releases/latest) and
+   check it, since the Panel does not:
+   `sha256sum -c pelican-k8s-panel-plugin-<version>.zip.sha256`.
+2. Admin → Plugins → *Import from File*, upload the zip, then choose *Install*
+   in the plugin's row. The Panel also rebuilds its assets during an install,
+   which can take minutes. The plugin does not need that, so a failed build in
+   the Panel's log does not matter to it.
+3. Open the plugin's settings. They list the nodes the plugin found.
+
+Upgrade the gateway before installing the plugin. A gateway without the
+extension API does not know the plugin's route, so its node is listed as "not pelican-k8s"
+and nothing else is shown.
+
+### Update and remove
+
+The Panel offers an update in its plugin list when a release has a newer
+plugin, and checks the download's checksum. Upgrade the gateway first.
+Uninstalling the plugin removes what it shows and nothing else.
+
+If the Panel fails after installing or updating a plugin, start it once with
+`PANEL_PLUGIN_SAFE_MODE=true` (`panel.extraEnv` in the chart), which loads no
+plugin, and disable the plugin in the list.

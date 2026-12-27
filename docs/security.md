@@ -33,7 +33,11 @@ Jobs need root in the same namespace, the namespace is labelled `baseline` and
 the restricted shape of game and agent pods is enforced by a `ValidatingAdmissionPolicy`
 bound to their ServiceAccounts; a second policy limits install pods to PVC,
 ConfigMap and emptyDir volumes and forbids host ports, added capabilities and
-privilege escalation.
+privilege escalation. A third denies `kubectl exec` into game pods, whose
+processes would carry the shim token where the game process can read it;
+`kubectl debug --target=game` is the way in (docs/operations.md). Admission
+does not see exec sent to the kubelet directly (`nodes/proxy`), which only
+cluster administrators should be able to use.
 
 On OpenShift the same split maps to SCCs (`restricted-v2` for game and agent
 pods with the namespace UID range, `anyuid` for the installer).
@@ -83,6 +87,29 @@ pods with the namespace UID range, `anyuid` for the installer).
   cluster network is not trusted. A CNI that encrypts between nodes does not
   protect against an observer on the node itself.
 
+## Connection limits
+
+The gateway's and the agent's listeners keep a client without credentials
+from holding connections open, as Wings does:
+
+- HTTP (the gateway's Panel API and remote API, the agent's API): 30 s to
+  send the request headers, which also bounds the TLS handshake. Until a
+  request authenticates (node token, agent token, a signed download, upload
+  or transfer token, the agent's own token) it has 30 s to send its body and
+  read the response; then the limit is lifted, so uploads, downloads,
+  transfers and long Panel calls take as long as they need. A websocket is
+  exempt once upgraded. Idle keep-alive connections close after 2 minutes.
+  The agent's preStop hook, which kubelet calls without credentials, may take
+  up to 16 minutes, as long as it waits for the server to stop.
+- SFTP (the gateway's relay): the SSH handshake, login included, has to finish
+  within 2 minutes. At most `gateway.sftp.maxPendingConnections` (128)
+  connections are in it at once, and at most
+  `gateway.sftp.maxPendingConnectionsPerIP` (16) from one client IP, or one
+  IPv6 /64; more are closed at once. The SFTP Service keeps client addresses
+  (`externalTrafficPolicy: Local`); behind a proxy that hides them, raise the
+  per-IP limit. When the process runs out of file descriptors the relay backs
+  off instead of retrying at once.
+
 ## Shared clusters
 
 On a cluster that also runs other workloads:
@@ -125,10 +152,10 @@ default) that includes every port of other servers' game pods, and
 `inClusterEgress.additional` adds the configured destinations; turn the first
 off when servers must not reach each other. Every connection to the shim port
 must answer a challenge keyed
-with the shim token. The shim binary is execute-only, so the shim and the
-readiness probe that runs it, both of which carry the token in their
-environment, are non-dumpable from exec on; the shim removes the token from the
-game's environment. The game process cannot read the token and cannot pose as
+with the shim token. Only the shim carries the token in its environment, and it
+makes itself non-dumpable before it reads the token and before it starts the
+game (until then it is the only process in the game container's PID namespace); the readiness probe connects to the shim instead of executing anything in
+the container, and the shim removes the token from the game's environment. The game process cannot read the token and cannot pose as
 the shim: process state, stats and exit codes come
 from the shim. It cannot reach the gateway, the operator, its agent's Wings API
 or SFTP server, other servers' agents, the Panel, the Kubernetes API, the agent

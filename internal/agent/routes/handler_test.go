@@ -17,6 +17,7 @@ import (
 	"github.com/pelican/wings/server"
 
 	"github.com/Claiyc/pelican-k8s/internal/agent/shimenv"
+	"github.com/Claiyc/pelican-k8s/internal/httpserver/httpservertest"
 	"github.com/Claiyc/pelican-k8s/internal/shim/protocol"
 	"github.com/Claiyc/pelican-k8s/internal/shim/supervisor"
 )
@@ -396,5 +397,30 @@ func TestIsFileRequest(t *testing.T) {
 		if got := isFileRequest(path); got != want {
 			t.Errorf("isFileRequest(%q) = %v", path, got)
 		}
+	}
+}
+
+// The operator's calls lift the server's unauthenticated deadline once their
+// token checks out; the preStop hook, which kubelet calls without one, gets a
+// deadline as long as it may wait instead.
+func TestDeadlines(t *testing.T) {
+	f := newFixture(t, sleepArgv, remote.ProcessStopConfiguration{})
+	for _, tc := range []struct {
+		auth    string
+		cleared bool
+	}{{"Bearer " + apiToken, true}, {"Bearer wrong", false}} {
+		req := httptest.NewRequest("GET", "/internal/v1/activity", nil)
+		req.Header.Set("Authorization", tc.auth)
+		rec := httpservertest.NewRecorder()
+		f.handler.ServeHTTP(rec, req)
+		if rec.Cleared() != tc.cleared {
+			t.Fatalf("%q: cleared = %v (status %d)", tc.auth, rec.Cleared(), rec.Code)
+		}
+	}
+	rec := httpservertest.NewRecorder()
+	f.handler.ServeHTTP(rec, httptest.NewRequest("GET", PreStopPath, nil))
+	read, write, set := rec.Deadlines()
+	if !set || time.Until(write) < prestopMaxWait || !read.Equal(write) {
+		t.Fatalf("prestop deadlines %v %v %v", read, write, set)
 	}
 }

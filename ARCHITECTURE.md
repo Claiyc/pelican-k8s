@@ -4,7 +4,7 @@
 |---|---|
 | **Kubernetes** | ≥ 1.33, single- or multi-node (1.35+ recommended for in-place pod resize) |
 | **API group** | `pelican-k8s.io/v1alpha1` |
-| **Upstream basis** | Pelican Wings `9fb682f`, Pelican Panel `6ba5264` (see [`docs/wings-panel-contract.md`](docs/wings-panel-contract.md)) |
+| **Upstream basis** | Pelican Wings `v1.0.0` (`dd9f16d`), Pelican Panel `v1.0.1` (`22397aa`) (see [`docs/wings-panel-contract.md`](docs/wings-panel-contract.md)) |
 
 ---
 
@@ -49,8 +49,8 @@ centrally (gateway). Kubernetes owns scheduling, storage, networking and restart
    capabilities dropped and the `RuntimeDefault` seccomp profile. Install Jobs run as root in the same
    namespace, so the namespace is labelled `baseline` and the shape of game and agent pods is enforced by
    `ValidatingAdmissionPolicy`s that match pods in the servers namespace by ServiceAccount (§12.2).
-5. **Wings as a dependency.** The agent imports Wings as a Go module; six opt-in hooks on a fork
-   branch plug in the shim, the Job installer, incoming transfers and the restore download's trust (§6.3).
+5. **Wings as a dependency.** The agent imports Wings as a Go module; six opt-in hooks in upstream
+   Wings plug in the shim, the Job installer, incoming transfers and the restore download's trust (§6.3).
 
 **Not provided:** transfers away from the cluster (one gateway is one node; incoming transfers are
 supported, §8.10), Panel mounts, `force_outgoing_ip`,
@@ -212,8 +212,10 @@ not intercept is forwarded to the agent unchanged. Every `/api/servers/:s*` rout
 | `GET /api/system/docker/disk` | Zero values |
 | `DELETE /api/system/docker/image/prune` | `{"ImagesDeleted": null, "SpaceReclaimed": 0}` |
 | `GET /api/system/ips` | The first non-empty source: `gateway.externalIPs`, the default class's `exposure.externalIPs`, MetalLB `IPAddressPool` addresses (`gateway.metallb.discoverPools`; at most `maxAddresses`, cached for a minute), the nodes' external and internal addresses |
+| `GET /api/pelican-k8s/v1/info` | The extension API for the Panel plugin (§5.10) |
+| `GET /api/pelican-k8s/v1/topology` | The same: nodes, agent pods and game pods (§5.10) |
 | `GET /api/system/utilization` | Totals are the summed node allocatable memory and ephemeral storage; usage is the sum of the servers' `status.usage` |
-| `GET /api/servers` | List from CRs plus the state cache |
+| `GET /api/servers` | List from CRs plus the state cache, polling at most 16 agents at a time for at most 3 s (§5.8) |
 | `POST /api/servers` | Server create flow (§8.1); spec only. For an existing CR: sync plus a new install generation (not a reinstall) |
 | `DELETE /api/backups/:s/:b` | A backup kept after its server was deleted (§8.7): proxied to the agent while the server exists, `404` otherwise; `400` when either identifier is not a canonical UUID |
 | `POST /api/deauthorize-user` | Forward `{user, servers: [uuid]}` to the agent of each listed server, or of every server when `servers` is empty; a server whose agent is not available is skipped (§5.3). Wings in each agent denylists the user, closes every websocket of the server (of all users) and closes that user's SFTP sessions |
@@ -227,7 +229,7 @@ not intercept is forwarded to the agent unchanged. Every `/api/servers/:s*` rout
 | `POST /api/servers/:s/backup`, `/backup/:b/restore` | Proxy to the agent and record the backup as pending (§8.7). A restore of another server's local backup gets a link to it (§8.7) |
 | `POST /api/servers/:s/commands`, `/ws/deny`, `GET /logs`, `/install-logs`, `/files/*`, `DELETE /backup/:b`, anything else under `/api/servers/:s/` | Proxy to the agent with the agent token |
 | `GET /api/servers/:s/ws` | Websocket proxy (§5.5) |
-| `GET /download/file`, `/download/backup`, `POST /upload/file` | Verify the JWT with the node token (`403` for a bad signature or an expired token, `404` for a wrong scope, a missing `server_uuid` or a server this node does not have), re-sign it with the agent token of the `server_uuid` claim (§5.4) and proxy to that agent, which runs Wings' scope, expiry, denylist and (uploads) one-time checks. `HEAD` and `Range` requests pass through, so downloads can be resumed |
+| `GET /download/file`, `/download/backup`, `POST /upload/file` | Verify the JWT with the node token (`403` for a bad signature, an expired token or one whose `nbf` is still ahead, `404` for a wrong scope, a missing `server_uuid` or a server this node does not have), re-sign it with the agent token of the `server_uuid` claim (§5.4) and proxy to that agent, which runs Wings' scope, expiry, denylist and (uploads) one-time checks. `HEAD` and `Range` requests pass through, so downloads can be resumed |
 | `GET /healthz` | Liveness and readiness of the gateway |
 
 **Response headers:** every response carries `User-Agent: Pelican Wings/v<advertisedVersion> (id:<token_id>)`.
@@ -259,7 +261,7 @@ environment variables. The node token never leaves the gateway.
 |---|---|
 | Gateway/operator → agent HTTP API | `Authorization: Bearer <agent token>`, as the Panel talks to Wings. Wings' `RequireAuthorization` middleware checks it |
 | Agent → gateway (remote API) | `Authorization: Bearer <token_id>.<token>` from the agent's own Wings `remote` client. The gateway maps the token to the server (§5.7); unknown tokens get `403` |
-| Browser JWTs (websocket `auth`, signed URLs) | Signed by the Panel with the node token. The gateway **verifies** the HS256 signature and expiry with the node token, then **re-signs the same claims** (`iat`, `exp`, `jti`, `unique_id`, `server_uuid`, `user_uuid`, `permissions`, scope) with the agent token of the target server. Wings in the agent then validates the token as if it came from the Panel: scope, `exp`, one-time `unique_id` (uploads), `(server, user)` denylist and boot cutoff |
+| Browser JWTs (websocket `auth`, signed URLs) | Signed by the Panel with the node token. The gateway **verifies** the HS256 signature, expiry and `nbf` with the node token, then **re-signs the same claims** (`iat`, `exp`, `jti`, `unique_id`, `server_uuid`, `user_uuid`, `permissions`, scope) with the agent token of the target server. Wings in the agent then validates the token as if it came from the Panel: scope, `exp`, `nbf`, one-time `unique_id` (uploads), `(server, user)` denylist and boot cutoff. Tokens the gateway issues itself (§8.7) carry an `nbf` five minutes before their `iat`, as the Panel's do, because Wings checks `nbf` against the agent node's clock |
 
 Because claims are preserved, revocation follows Wings: a `deauthorize-user` rejects tokens issued
 before it, and an agent restart rejects tokens issued before the restart (the Panel UI fetches a fresh
@@ -274,7 +276,7 @@ The gateway relays frames and reads the `{event, args}` format for `auth` and `s
    (connections per server, inbound limiters, per-message token revalidation, permissions) is Wings
    code in the agent.
 2. **Dial** the agent's `/api/servers/<uuid>/ws`.
-3. **`auth` frames:** verify the JWT with the node token; a bad signature, an expired token or a
+3. **`auth` frames:** verify the JWT with the node token; a bad signature, an expired or not yet valid token or a
    `server_uuid` other than the path gets `jwt error` and is not forwarded. Valid tokens are re-signed
    with the agent token (§5.4) and forwarded.
 4. **`set state` frames** are handled by the gateway, never forwarded: it checks the session's last
@@ -334,7 +336,7 @@ the `token_id.token`, maps it to a server, and answers as a Panel that owns exac
 | Agent call | Gateway behaviour |
 |---|---|
 | `GET /servers?page=` | One-item list: `{settings, process_configuration}` assembled from `spec.panel` and the `gs-<uuid>-env` Secret (§9.4); `build.memory_limit: 0` becomes the class `unlimitedMemoryMiB` and the default allocation IP becomes `0.0.0.0` |
-| `GET /servers/{uuid}` | Same object; `404` for any other UUID |
+| `GET /servers/{uuid}` (`problems`) | Same object; `404` for any other UUID |
 | `POST /servers/reset` | `204`, dropped (the gateway sends the node reset itself, §8.9) |
 | `POST /servers/{uuid}/container/status` | Write `status.process.state` (the agent's state on a fresh poll, below); set `spec.power.desired=Stopped` (and `kill: false`) when `previous_state` is `stopping` and `new_state` is `offline`, unless the game pod or the agent pod is terminating, the operator issued a `restart` in the last 10 minutes or a `stop` while `desired` is `Running` (a shared-address move, §9.3), or the operator has not yet observed `spec.power.generation` (§8.3); refresh `status.usage`; forward to the Panel |
 | `GET /servers/{uuid}/install` | Install script of `spec.install.generation` from ConfigMap `gs-<uuid>-install-<gen>`, with `spec.install.image` and `entrypoint`; `404` if the ConfigMap is missing |
@@ -357,8 +359,12 @@ to the Panel succeeds. A failed forward is logged and not retried, and the agent
 ### 5.8 State cache
 
 `GET /api/servers/:s` and the list endpoint are served from a per-replica cache filled by polling the
-agent's `GET /api/servers/:s` (state plus utilization) on demand: 2 s TTL, 900 ms poll timeout. A
-`container/status` post or a server delete invalidates the entry on the replica that handles it; the
+agent's `GET /api/servers/:s` (state plus utilization) on demand: 2 s TTL, 900 ms poll timeout. The
+Panel's server lists read state and utilization from one `GET /api/servers` per node with a 5 s limit
+and mark the whole node unreachable when it is not answered in time, so the list polls at most 16
+agents at a time and stops polling after 3 s. An entry with neither a cached state nor an answer by
+then comes from its GameServer: the last known state while the agent pod exists, `missing` if it does
+not. A `container/status` post or a server delete invalidates the entry on the replica that handles it; the
 other replica's entry expires with its TTL. State changes go to `status.process`
 when the agent posts them. The agent sends each change from its own goroutine, so `starting` can arrive
 after `running`, and with several gateway replicas two posts can reach different replicas. Each replica
@@ -398,6 +404,47 @@ clients where the protocol allows it:
 - **SFTP:** a session has open handles in the agent and ends with it. Sessions that moved data in the
   last minute count as in-flight work, which keeps the operator from moving the agent under them
   (§7.7). A login during the gap is closed after authentication.
+
+### 5.10 Extension API and Panel plugin
+
+The Wings API has no place for what only a Kubernetes node knows. The gateway serves that under
+`/api/pelican-k8s/v1/`, behind the same node token as the Wings routes, for the optional Panel plugin in
+`panel-plugin/pelican-k8s` ([docs/panel.md](docs/panel.md), section 9). The extension API only reads, from
+the gateway's caches, and needs no cluster permission beyond what the gateway has.
+
+| Route | Answer |
+|---|---|
+| `GET /info` | `api_version` (the major version in the path), `version` of the gateway, `capabilities` (what this gateway can answer), `nodes` (`ready`, `total`), `default_class` (`name`, `found`, `exposure_mode`), `address_source` (which source `/api/system/ips` uses: `gateway`, `class`, `metallb` or `nodes`), `node_port_range` (`gateway.nodePortRange`) |
+| `GET /servers` (capability `problems`) | `servers`: only those with a problem or marked `Orphaned`, each with `uuid`, `name`, its most severe `problem` or `null`, and `orphaned` |
+| `GET /servers/{uuid}` (`problems`) | `404` without a `GameServer`. Otherwise `class`, `phase`, `node` (of the game pod), `problems`, `binding` (what ties the server to a node: a shared LoadBalancer address, or an address of the nodes), `resources` (limits, requests and volume size the class makes of the Panel's limits), `pending` (applies once the server stops), `disk_shrink_refused`, `last_exit`, `last_snapshot`, `snapshot_schedule`, `conditions` |
+| `GET /topology` (capability `topology`) | `nodes` (`name`, `ready`, `schedulable`: false when cordoned, `memory_bytes`: allocatable) and `servers` (`uuid`, `name`, `state`, and for `agent` and `game` the pod, `null` without one: `node`, empty until it is scheduled, `memory_bytes`: the requests of its containers, and `ready`, `reason`, `message` of the `GameServer`'s `AgentReady` or `GamePodReady` condition). Pods of other workloads are not in it |
+
+A `problem` has a `code`, a `severity`, the time `since` when, and the cluster's own `message`. The plugin
+has the texts for the codes. The gateway derives them from the conditions of §7.2:
+
+| Code | Severity | From | After |
+|---|---|---|---|
+| `node_lost` | `danger` | `NodeLost` | |
+| `runtime_class_missing` | `danger` | `RuntimeClassReady=False` while the process is offline | |
+| `address_unusable` | `danger` | `ExposureReady=False`: `PortOutOfRange` | |
+| `image_pull_failed` | `danger` | `GamePodReady=False`: `ImagePullFailed` | |
+| `agent_not_running` | `danger` | `AgentReady=False` | 3 min |
+| `address_not_working` | `danger` | `ExposureReady=False`: `AllocationIPNotOnNode`, `AddressMismatch`, `ServiceError`; `Pending` | `Pending`: 2 min |
+| `no_room` | `warning` | `GamePodReady=False`: `Unschedulable` | 1 min |
+| `storage_not_ready` | `warning` | `VolumeReady=False`; `GamePodReady=False`: `WaitingForVolume` | 5 min |
+| `start_hangs` | `warning` | `GamePodReady=False`: `Starting`, `ShimNotAttached` | 5 min |
+| `out_of_memory` | `warning` | `lastExit.oomKilled`, while the process is offline since that exit | |
+| `moving_to_address` | `info` | `RecreatePending`: `SharedIPNodeMismatch`, `SharedIPPortsOutdated` | |
+
+`GamePodReady` counts only while the server is meant to run, and from the creation of the game pod, since
+the condition is `False` from the moment a server stops. A suspended server has no problems. Every other
+condition is no problem either: after a chart upgrade, for one, each running server has `RecreatePending`.
+
+The plugin recognises a pelican-k8s node by `GET /info`: Wings answers `404`. It asks a node at most every
+five minutes and keeps the last answer when the gateway is down. The other routes it asks only while a page
+shows their content, at most every ten seconds. It waits at most 3 s for any of them. The browser never
+calls the extension API: the Panel's server does, and the plugin checks the Panel user's permissions
+before it shows anything. The plugin holds no state a server needs, so every feature of pelican-k8s works without it.
 
 ---
 
@@ -486,8 +533,9 @@ Everything else the agent serves is Wings' router: power, commands, files, backu
 downloads and uploads, `deauthorize-user`, `ws/deny`, an incoming transfer (`POST /api/transfers`, §8.10),
 and the SFTP server on `:2022`.
 
-**Hooks.** The agent plugs into Wings through six opt-in hooks on the `pelican-k8s-hooks` branch of
-[Claiyc/wings](https://github.com/Claiyc/wings), which `go.mod` pins with a `replace`:
+**Hooks.** The agent plugs into Wings through six opt-in hooks. All are in upstream Wings: hooks 1 to 5 since
+[pelican/wings#223](https://github.com/pelican/wings/pull/223), hook 6 since
+[pelican/wings#264](https://github.com/pelican/wings/pull/264):
 
 | # | Hook | Used by the agent for |
 |---|---|---|
@@ -530,11 +578,13 @@ container and stays up between runs of the game process, so a crash restart or a
 pod. The pod itself exists only while the server is meant to run (§7.6).
 
 **Readiness.** The agent tells the shim Wings' state, and the shim keeps `/pelican/run/ready` present
-exactly while that state is `running`. The game container's readiness probe is `shim ready`, which
-checks the file, so the game pod is `1/1` once the egg's done line was seen and `0/1` while starting or
-stopping. The container has no liveness or startup probe, and nothing consumes pod readiness (the
+exactly while that state is `running`. The game container's readiness probe is a `tcpSocket` probe
+on port 8083, or the next port above it that no allocation uses, where the shim listens exactly while
+the file is present and closes each connection it accepts. The game pod is `1/1` once the egg's done
+line was seen and `0/1` while starting or stopping. The container has no liveness or startup probe, and nothing consumes pod readiness (the
 exposure Service publishes not-ready addresses, the StatefulSet is `OnDelete` + `Parallel`). The game
-process runs as the same UID and can touch the file; it gains nothing by it.
+process runs as the same UID and can touch the file or listen on the port first; it gains nothing by
+either.
 
 **Connection and authentication.** The agent listens on TCP `:8082`. The shim dials
 `gs-<uuid>-agent:8082`, the headless Service that resolves to the agent pod, and redials until it
@@ -543,13 +593,19 @@ challenge: each side sends a nonce and answers the other's with HMAC-SHA256 keye
 (`PELICAN_SHIM_TOKEN` from Secret `gs-<uuid>-shim`, in the env of the agent and the game container).
 The shim also sends its pod UID. The agent hands only authenticated connections to Wings, and a newer
 one replaces the previous one; the shim takes commands only from an authenticated agent. The
-NetworkPolicies admit the port only between a server's own two pods (§12.4). The game pod's `prepare`
-copies the shim execute-only (mode `0111`, on a read-only mount), and the kernel makes every process
-that runs a file its user cannot read non-dumpable from exec on: the shim itself, and kubelet's
-readiness probe `shim ready`, which inherits the container's environment with the token. A process
-with the same UID and no capabilities therefore cannot read their memory, `/proc/<pid>/environ` or
-`/proc/<pid>/fd`. The shim also sets `PR_SET_DUMPABLE=0` before it reads the token and removes the token
-from the environment it gives the game process. Events reach a connection only after the agent subscribes.
+NetworkPolicies admit the port only between a server's own two pods (§12.4). The shim is the only
+process that ever holds the token. The token is in its environment from exec, and the shim stays
+dumpable until it sets `PR_SET_DUMPABLE=0`, first thing in `shim run` and before it reads the token.
+In that window nothing else can be in the game container's PID namespace: the init containers have
+exited, and the game pod shares no process namespace and has no sidecar (a render test keeps it so).
+Afterwards a process with the same UID and no capabilities cannot read its memory,
+`/proc/<pid>/environ` or `/proc/<pid>/fd`. The shim removes the token from the
+environment it gives the game process, and no probe of the game container executes anything, because an
+exec probe would run with the container's environment and stay dumpable. For the same reason the
+admission policy `pelican-game-no-exec` (§12.2) denies `kubectl exec` into game pods; `kubectl debug
+--target=game` starts an ephemeral container, whose environment has no token. The game pod's `prepare` copies
+the shim with mode `0555` on a read-only mount: gVisor loads a binary by reading it and refuses an
+execute-only file. Events reach a connection only after the agent subscribes.
 With `tls.enabled` the connection is TLS: the shim verifies the agent's certificate for the
 `gs-<uuid>-agent` name against the CA bundle at `/pelican/tls/ca.crt` (`--agent-ca`), and the challenge
 runs inside the encrypted connection (§12.6).
@@ -563,7 +619,8 @@ requests, each with an `id` that the shim's `reply{ok, error, status}` repeats, 
 events:
 
 - `start{env, stop}`: spawn the argv in a PTY, process group of its own, `cwd=/home/container`, the
-  environment from the agent merged over the container's. The argv is the container's `args` when the
+  environment from the agent merged over the container's, and both over `TERM=xterm`, which Docker
+  gives a container with a TTY. The argv is the container's `args` when the
   operator resolved one (class `entrypointOverrides` or registry lookup, §7.5), otherwise
   `/pelican/etc/argv` written by `probe-entrypoint` (`/bin/bash /entrypoint.sh`, or `/bin/sh` when the
   image has no bash). `/tmp` is emptied and the ring buffer reset before each start. `stop` is Wings'
@@ -582,7 +639,8 @@ events:
   every other process left in the container's PID namespace (e.g. a `wineserver` that left the group),
   and reaps orphans. The shim keeps running.
 - **OOM:** each run compares the cgroup's `memory.events` `oom_kill` counter before and after and sets
-  `oomKilled`. On cgroup v2 kubelet sets `memory.oom.group=1`, so an OOM normally kills the whole
+  `oomKilled`. Under gVisor the container has no cgroup, so there is no counter; exceeding the limit
+  OOM-kills the whole sandbox, which the operator's relay below reports. On cgroup v2 kubelet sets `memory.oom.group=1`, so an OOM normally kills the whole
   container, shim included, and kubelet restarts it. The operator relays every game container
   termination it sees (`lastState.terminated`: exit code, `OOMKilled`) to the agent's
   `/internal/v1/exit-state`, and the agent runs Wings' crash handling on it. When the agent reconnects
@@ -607,7 +665,12 @@ events:
   when the pod's grace period ends.
 - **Stats** every 2 s while a process runs: memory (`memory.current` minus `inactive_file`; the limit
   from `memory.max`, or `MemTotal` when unlimited), CPU from `cpu.stat`, I/O from `io.stat`, network
-  from `/proc/net/dev` without `lo`.
+  from `/proc/net/dev` without `lo`. A container without a cgroup v2 hierarchy (gVisor gives it none)
+  is sampled from `/proc` instead: the resident memory, CPU time (with that of waited-for children) and
+  storage I/O of the processes in its PID namespace (the last counters of an exited process are kept,
+  since the shim cannot read the I/O it inherits as their parent), and the limit from `MemTotal`, which
+  gVisor sets to the sandbox's limit at boot and does not change on an in-place resize. There is then no
+  `oom_kill` counter.
 
 **`ProcessEnvironment` mapping** (`internal/agent/shimenv`):
 
@@ -757,14 +820,15 @@ status:
     - type: VolumeReady          # PVC bound
     - type: ExposureReady        # Service has its address (reasons include HostPort, NoAllocation, Pending, PortOutOfRange, AllocationIPNotOnNode)
     - type: AgentReady           # agent container started and ready; False (Error) with the error as message when a reconcile step fails
-    - type: GamePodReady         # game pod scheduled and its shim attached to the agent; False (NotRequested) while the server is off, otherwise NoPod, Unschedulable, WaitingForVolume, AgentNotReady, Starting, ShimNotAttached or Terminating
+    - type: GamePodReady         # game pod scheduled and its shim attached to the agent; False (NotRequested) while the server is off, otherwise NoPod, Unschedulable, WaitingForVolume, AgentNotReady, ImagePullFailed, Starting, ShimNotAttached or Terminating
     - type: AgentRelocating      # True while the agent pod moves to the game pod's node: WaitingForWork, Relocating; False: SameNode, NoGamePod (§7.7)
     - type: InstallPrepared      # agent holds the install lock for spec.install.generation
     - type: Installed            # True once a generation finished; reason Succeeded or Failed
-    - type: ResizePending        # in-place resize of the game pod deferred, infeasible or needing a recreate
+    - type: ResizePending        # in-place resize of the game pod deferred, infeasible, failed or needing a recreate
     - type: RecreatePending      # pod recreate waiting for the process to be offline: TemplateChanged, AgentTemplateChanged, RestartRequested, ResizeNeedsRecreate, SharedIPNodeMismatch, SharedIPPortsOutdated (§9.3); TransportChanged: pods of the other tls setting being replaced without waiting (§12.6)
     - type: NodeLost             # a pod Terminating on a NotReady node (with failover.forceDeleteAfter, §14)
     - type: DiskShrinkRefused    # Panel disk_space below the PVC size
+    - type: RuntimeClassReady    # present while the class names a RuntimeClass; False (NotFound) while one is missing
     - type: Orphaned             # set by the gateway when the Panel no longer lists the server (§13)
 ```
 
@@ -802,7 +866,7 @@ spec:
   network:
     enabled: true                 # per-server NetworkPolicy
     blockedEgressCIDRs: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10]   # excluded from internet egress
-    nodeCIDRs: []                 # node addresses admitted on the agent port (kubelet probes)
+    nodeCIDRs: []                 # node addresses admitted on the agent and readiness ports (kubelet probes)
     inClusterEgress:
       gameServers: true           # game pods may reach other game pods (proxies such as Velocity)
       additional: []              # e.g. [{cidr: 10.43.0.0/16, ports: [9000]}] for an in-cluster S3
@@ -839,6 +903,7 @@ spec:
       "ghcr.io/pelican-eggs/yolks:*": ["/bin/bash", "/entrypoint.sh"]
       "ghcr.io/pelican-eggs/steamcmd:*": ["/bin/bash", "/entrypoint.sh"]
       "ghcr.io/pelican-eggs/games:*": ["/bin/bash", "/entrypoint.sh"]
+    serverDirMounts: {}           # glob → extra paths of the server directory, e.g. ["/data"]
   images: {shim: …, agent: …, pullPolicy: …}   # set by the chart
   serviceAccountName: pelican-game
   agentServiceAccountName: pelican-agent
@@ -847,6 +912,8 @@ spec:
   suspendScalesToZero: false      # also run no agent pod for a suspended server
   nodeSelector: {}                # both pods and install Jobs
   tolerations: []                 # both pods and install Jobs
+  runtimeClassName: ""            # both pods and install Jobs, e.g. gvisor
+  # agentRuntimeClassName:        # agent pods instead; "" = node default, unset = runtimeClassName
   priorityClassName: ""           # game pods
   agentPriorityClassName: pelican-agent   # agent pods; the chart's PriorityClass, above game pods (§7.7)
 ```
@@ -893,6 +960,7 @@ spec:
     seccompProfile: {type: RuntimeDefault}
   imagePullSecrets: <class pullSecrets>
   nodeSelector / tolerations: <class>
+  runtimeClassName: <class runtimeClassName>   # unset when empty
 ```
 
 **Agent pod** (`gs-<uuid>-agent-0`):
@@ -901,6 +969,7 @@ spec:
 spec:
   serviceAccountName: pelican-agent
   priorityClassName: <class agentPriorityClassName>
+  runtimeClassName: <class agentRuntimeClassName, else runtimeClassName>   # unset when empty
   initContainers:
     - name: prepare
       image: <class images.shim>
@@ -955,7 +1024,7 @@ spec:
   containers:
     - name: game
       image: <game image>                       # digest-pinned (below)
-      command: ["/pelican/bin/shim", "run", "--agent", "gs-<uuid>-agent:8082", "--argv-file", "/pelican/etc/argv", "--dir", "/home/container",
+      command: ["/pelican/bin/shim", "run", "--agent", "gs-<uuid>-agent:8082", "--ready-addr", ":<ready port>", "--argv-file", "/pelican/etc/argv", "--dir", "/home/container",
                 "--grace-period", "<terminationGracePeriodSeconds>s",
                 "--agent-ca", "/pelican/tls/ca.crt",          # with tls.enabled
                 "--"]
@@ -963,7 +1032,7 @@ spec:
       ports: <allocation ports, TCP+UDP>        # named t<port>-<uuid prefix> / u<port>-<uuid prefix>; + hostPort in HostPort mode
       resources: <§11>
       resizePolicy: [{resourceName: cpu, restartPolicy: NotRequired}, {resourceName: memory, restartPolicy: NotRequired}]
-      readinessProbe: {exec: {command: ["/pelican/bin/shim", "ready"]}, periodSeconds: 5, failureThreshold: 1}
+      readinessProbe: {tcpSocket: {port: <ready port>}, periodSeconds: 5, failureThreshold: 1}   # 8083 unless an allocation takes it; never exec: it would carry the shim token
       securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
       env:
         - {name: HOME, value: /home/container}
@@ -980,6 +1049,7 @@ spec:
         - {name: pelican, mountPath: /etc/passwd, subPath: etc/passwd, readOnly: true}   # with generatePasswdEntry
         - {name: pelican, mountPath: /etc/group, subPath: etc/group, readOnly: true}     # with generatePasswdEntry
         - {name: tmp, mountPath: /tmp}
+        - {name: data, mountPath: <path>, subPath: volumes/<uuid>}   # each class serverDirMounts path matching the image
   volumes:
     - {name: data, persistentVolumeClaim: {claimName: gs-<uuid>}}
     - {name: pelican, emptyDir: {}}
@@ -1007,6 +1077,14 @@ spec; `INTERNAL_IP` is the game pod's own address (§9.4).
 3. otherwise `probe-entrypoint`, running in the egg image, which writes `/bin/bash /entrypoint.sh`
    (`/bin/sh` without bash) to `/pelican/etc/argv` and fails the pod when the image has no
    `/entrypoint.sh`.
+
+**Extra server directory paths.** Class `serverDirMounts` (glob on the image reference, matched as
+`entrypointOverrides`) lists paths where the game container mounts `volumes/<uuid>` again, for images
+that keep their files outside `/home/container` (`itzg/minecraft-server` uses `/data`). A mount at an
+image `VOLUME` path takes the place of the anonymous volume the runtime would create, so the files stay
+in the server directory, where the agent, SFTP and backups see them. The CRD refuses paths that equal,
+contain or lie under `/home/container`, `/pelican`, `/etc`, `/tmp`, `/proc`, `/sys` or `/dev`; the
+operator checks them again and skips refused ones with a `ServerDirMountRefused` event.
 
 **Image pinning.** With `pinDigest` the operator resolves the tag to a digest (registry `HEAD`, the
 operator's own registry credentials, results and failures cached for 5 minutes) on every reconcile and
@@ -1046,7 +1124,7 @@ agents never open the volume at once.
 
 | Change | Operator action |
 |---|---|
-| `build.memory_limit/cpu_limit` | With a game pod: patch its `resize` subresource. `Infeasible` or `Deferred` sets `ResizePending`. Removing a limit (Panel "unlimited") cannot be applied in place: `ResizePending` (reason `RecreateRequired`) and `RecreatePending`. Without a game pod: nothing; the next start uses the new values |
+| `build.memory_limit/cpu_limit` | With a game pod: patch its `resize` subresource. `Infeasible` or `Deferred` sets `ResizePending`. A resize the kubelet failed to apply (`PodResizeInProgress` with reason `Error`, for example a runtime that cannot update a running container) sets `ResizePending` (reason `ResizeError`) and `RecreatePending`. Removing a limit (Panel "unlimited") cannot be applied in place: `ResizePending` (reason `RecreateRequired`) and `RecreatePending`. Without a game pod: nothing; the next start uses the new values |
 | `build.disk_space` | Expand the PVC; a smaller value sets `DiskShrinkRefused` |
 | `allocations`, `container.image`, server name, any other game pod template change | Update the exposure Service and the NetworkPolicies at once. With a game pod: `RecreatePending`; the game pod is deleted when the process is `offline` (§8.5), and a pod whose game container never started is replaced at once. Without one: nothing |
 | Agent pod template change (agent image, class agent resources, …) | `RecreatePending`; the agent pod is deleted when the process is `offline` and the agent has no in-flight work (§7.7) |
@@ -1054,7 +1132,7 @@ agents never open the volume at once.
 | Game container terminated (`lastState.terminated`) | `POST /internal/v1/exit-state` with the exit code and `OOMKilled` (§6.4) |
 | Agent pod rendered for the other `tls.enabled` setting | Replace both pods without asking the agent (§12.6) |
 | No game pod and `status.process.state` not `offline` | Write `offline`: the gateway records what the agent posts, and an agent that started without a game pod posts nothing |
-| `GamePodReady` moves to `NoPod`, `Unschedulable`, `WaitingForVolume` or `Starting` during a start | `POST /internal/v1/notice` with what the start waits for, once per step. Until the shim runs the process the agent reports `offline` and has nothing to print |
+| `GamePodReady` moves to `NoPod`, `Unschedulable`, `WaitingForVolume`, `ImagePullFailed` or `Starting` during a start | `POST /internal/v1/notice` with what the start waits for, once per step. Until the shim runs the process the agent reports `offline` and has nothing to print |
 | A pod `Terminating` on a `NotReady` node, `failover.forceDeleteAfter` set | `NodeLost`; force-delete the agent pod and the game pod once the deletion is older than that duration (§14) |
 | CR deleted | Finalizer (§8.8) |
 
@@ -1203,7 +1281,8 @@ generation (not a reinstall).
    - egg variables and the derived `SERVER_*`/`STARTUP` via `envFrom` the `gs-<uuid>-env` Secret;
      `HOME=/mnt/server`
    - command: `shim install-run --log /pelican/install/output.log --exit /pelican/install/exit-code --chown <uid>:<uid> --chown-path /mnt/server -- <entrypoint> /mnt/install/install.sh`;
-     after the script the shim `chown -R`s `/mnt/server` to the game UID. When the pod is terminated
+     the script runs in a PTY with `TERM=xterm` unless the environment sets `TERM`, as in Wings'
+     installer container, which has a TTY. After the script the shim `chown -R`s `/mnt/server` to the game UID. When the pod is terminated
      (the Job is deleted, times out or is evicted) the shim ends the script, writes no `exit-code` and
      exits non-zero, so the pod and the Job fail.
 5. **Completion.** When `exit-code` appears or the Job fails or times out, the installer writes
@@ -1718,6 +1797,9 @@ enforce the workload shapes:
 | Game pod, HostPort mode | `pelican-game-hostport` | the same policy with host ports allowed |
 | Install Job | `pelican-installer` | `pelican-installer-baseline`: no host network, PID or IPC; not privileged; no privilege escalation; no added capabilities; no `hostPort`; `automountServiceAccountToken: false`; only PVC, ConfigMap and emptyDir volumes |
 
+A third policy, `pelican-game-no-exec` (`admissionPolicies.denyGameExec`, on by default), denies `CONNECT`
+on `pods/exec` for game pods (`gs-<uuid>-0`): the exec'd process would carry the shim token (§6.4).
+
 - On OpenShift (`openshift.enabled`) the chart binds `openshift.gameSCC` (default `restricted-v2`) to the
   agent and both game ServiceAccounts and `openshift.installerSCC` (default `anyuid`) to the installer.
 - **UID pinning:** the class `runAsUser` is used as UID, GID and `fsGroup`, and install Jobs `chown` the
@@ -1729,7 +1811,7 @@ enforce the workload shapes:
 | Component | Permissions |
 |---|---|
 | Gateway | Servers namespace: `gameservers` get/list/watch/create/update/patch/delete; `gameservers/status` get/update/patch; `gameservers/finalizers` update; `configmaps`, `secrets` get/list/watch/create/update/patch; `pods` get/list/watch. Release namespace: `secrets` get on the SFTP host key Secret only (`gateway.sftp.hostKeySecret`), and create, which Kubernetes cannot limit by name. Cluster: `gameserverclasses`, `nodes` get/list/watch; MetalLB `ipaddresspools` get/list with `gateway.metallb.discoverPools` |
-| Operator | Servers namespace: `gameservers` (+ `status`, `finalizers`) get/list/watch/update/patch; `statefulsets`, `jobs`, `networkpolicies`, `persistentvolumeclaims`, `services`, `events` full; `pods` get/list/watch/patch/delete (patch keeps the shared-IP label of §9.3 current) and `pods/resize` update/patch; `secrets` get/list/watch/create/update/delete (delete: the agents' certificate Secrets once `tls.enabled` is off again, and the one cert-manager leaves behind for a deleted server); `configmaps` get/list/watch; `volumesnapshots` get/list/watch/create/delete; `leases`. With `tls.enabled` and cert-manager also cert-manager `certificates` get/create/update/delete. Release namespace: `leases`; `events` create/patch; with `tls.enabled` and without cert-manager, `secrets` get/update on the internal CA and gateway certificate Secrets only, and create, which Kubernetes cannot limit by name. Cluster: `gameserverclasses`, `nodes`, `namespaces` get/list/watch |
+| Operator | Servers namespace: `gameservers` (+ `status`, `finalizers`) get/list/watch/update/patch; `statefulsets`, `jobs`, `networkpolicies`, `persistentvolumeclaims`, `services`, `events` full; `pods` get/list/watch/patch/delete (patch keeps the shared-IP label of §9.3 current) and `pods/resize` update/patch; `secrets` get/list/watch/create/update/delete (delete: the agents' certificate Secrets once `tls.enabled` is off again, and the one cert-manager leaves behind for a deleted server); `configmaps` get/list/watch; `volumesnapshots` get/list/watch/create/delete; `leases`. With `tls.enabled` and cert-manager also cert-manager `certificates` get/create/update/delete. Release namespace: `leases`; `events` create/patch; with `tls.enabled` and without cert-manager, `secrets` get/update on the internal CA and gateway certificate Secrets only, and create, which Kubernetes cannot limit by name. Cluster: `gameserverclasses`, `nodes`, `namespaces` get/list/watch; `runtimeclasses` get |
 | Agent, game, installer ServiceAccounts | none; no ServiceAccount token is mounted in agent pods, game pods or install Jobs |
 
 ### 12.4 NetworkPolicies
@@ -1737,7 +1819,8 @@ enforce the workload shapes:
 - **Servers namespace:** default deny for ingress and egress.
 - **Game pod** (`gs-<uuid>`):
   - ingress on its allocation ports (TCP/UDP) from anywhere; client IPs are preserved by
-    `externalTrafficPolicy: Local`
+    `externalTrafficPolicy: Local`; on its readiness port from `network.nodeCIDRs` for kubelet probes on
+    CNIs without implicit host access
   - egress: DNS (53 and 5353, TCP and UDP) to any namespace; TCP 8082 to its own agent pod;
     `0.0.0.0/0` except link-local and `network.blockedEgressCIDRs` (by default the private and shared
     ranges `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and `100.64.0.0/10`, covering the usual pod,
@@ -1926,7 +2009,7 @@ node, so set `podDisruptionBudget.enabled: false` on single-node clusters.
   `InstallTimeout`, `InstallScriptMissing`; process: `Power`, `Synced`, `Suspended`,
   `GameContainerTerminated`; pod: `Recreate`, `Replace`, `Resized`, `AgentRelocating`, `SharedIPMove`, `SharedIPPorts`, `ForceDelete`,
   `LegacyPodDeleted`, `LegacyPowerAdopted`, `ClassNotFound`, `DigestLookupFailed`, `EntrypointLookupFailed`; storage:
-  `VolumeExpanded`, `ResizeFailed`, `SnapshotCreated`, `SnapshotFailed`, `InvalidSnapshotSchedule`,
+  `VolumeExpanded`, `ResizeFailed`, `RuntimeClassNotFound`, `SnapshotCreated`, `SnapshotFailed`, `InvalidSnapshotSchedule`,
   `VolumeRetained`; TLS: `CertificateRenewed`, `CertificateSecretKept`; deletion: `AgentDeleteFailed`, `AgentKillFailed`);
   conditions (§7.2).
 - **Gateway:** `GET /api/diagnostics` (§5.2) and `GET /healthz`.
@@ -1981,8 +2064,7 @@ pelican-k8s/
 - **Go:** 1.27 (`go.mod`).
 - **Images:** `gateway`, `operator`, `agent` on `gcr.io/distroless/static-debian12:nonroot`; `shim` on
   `scratch` (UID 65534). Multi-arch (`linux/amd64`, `linux/arm64`).
-- **Wings:** `go.mod` requires `github.com/pelican/wings` and replaces it with a pinned commit of the
-  `pelican-k8s-hooks` branch of `github.com/Claiyc/wings` (§6.3).
+- **Wings:** `go.mod` requires an upstream `github.com/pelican/wings` commit (§6.3).
 - **Licensing:** Wings (MIT) is a dependency; the Panel (AGPL-3.0) runs unmodified as a separate service.
 - **Keeping the API surface current:**
   - Request, response and token types come from the Wings module.
@@ -1991,7 +2073,7 @@ pelican-k8s/
     shim environment does not implement.
   - The *Contract* workflow (`hack/e2e-kind.sh`) runs a kind cluster with the real Panel on pushes to master
     and on every pull request, and nightly against the latest Panel image. The nightly *Upstream drift* workflow
-    runs `test/upstream` against the tip of the hooks branch and `hack/check-panel-contract.sh` against
+    runs `test/upstream` against upstream Wings `main` and `hack/check-panel-contract.sh` against
     the latest Panel image.
 
 ---

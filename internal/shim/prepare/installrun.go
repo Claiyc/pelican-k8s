@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -33,6 +34,18 @@ type InstallRun struct {
 	UID, GID  int
 	Dir       string
 	Stdout    io.Writer
+}
+
+// withDefaultTerm puts TERM=xterm under env unless env sets TERM. Wings'
+// installer container has a TTY, so Docker gives it TERM=xterm; the script's
+// PTY here gets none from Kubernetes.
+func withDefaultTerm(env []string) []string {
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "TERM=") {
+			return env
+		}
+	}
+	return append([]string{"TERM=xterm"}, env...)
 }
 
 // ErrTerminated is returned when the pod's termination ended the script.
@@ -66,7 +79,7 @@ func (r InstallRun) Run(ctx context.Context) (int, error) {
 
 	cmd := exec.Command(r.Argv[0], r.Argv[1:]...) //nolint:gosec // running the egg's install script is the product, as in Wings
 	cmd.Dir = r.Dir
-	cmd.Env = os.Environ()
+	cmd.Env = withDefaultTerm(os.Environ())
 	ptmx, err := pty.Start(cmd)
 	if err != nil {
 		return 0, fmt.Errorf("install-run: spawn %v: %w", r.Argv, err)

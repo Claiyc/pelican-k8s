@@ -288,3 +288,26 @@ func TestRecreateConditionClearsWithoutPod(t *testing.T) {
 		t.Fatalf("condition %+v", c)
 	}
 }
+
+func TestServerDirMountsFollowTheImage(t *testing.T) {
+	cls := newClass()
+	cls.Spec.ImageResolution.ServerDirMounts = map[string]v1alpha1.ServerDirMountPaths{
+		"ghcr.io/pelican-eggs/yolks:*": {"/data", "/etc/game", "/data", "/srv/../etc"},
+		"docker.io/itzg/*":             {"/never"},
+	}
+	h := newHarness(t, newGS(), cls)
+	h.reconcile(3)
+
+	var got []string
+	for _, m := range h.template(names.StatefulSet(uuid)).Spec.Containers[0].VolumeMounts {
+		if m.SubPath == "volumes/"+uuid {
+			got = append(got, m.MountPath)
+		}
+	}
+	if strings.Join(got, ",") != render.ContainerHome+",/data" {
+		t.Fatalf("server directory mounts %v", got)
+	}
+	if !hasEvent(recordedEvents(h), "ServerDirMountRefused") {
+		t.Fatal("refused paths are not reported with an event")
+	}
+}

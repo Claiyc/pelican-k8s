@@ -203,9 +203,9 @@ func AgentService(in *Input) *corev1.Service {
 			Selector:                 map[string]string{v1alpha1.LabelServerUUID: in.UUID(), v1alpha1.LabelComponent: ComponentAgent},
 			PublishNotReadyAddresses: true,
 			Ports: []corev1.ServicePort{
-				{Name: "agent", Port: AgentPort, TargetPort: intstr.FromInt(AgentPort), Protocol: corev1.ProtocolTCP},
-				{Name: "sftp", Port: SFTPPort, TargetPort: intstr.FromInt(SFTPPort), Protocol: corev1.ProtocolTCP},
-				{Name: "shim", Port: ShimPort, TargetPort: intstr.FromInt(ShimPort), Protocol: corev1.ProtocolTCP},
+				{Name: "agent", Port: AgentPort, TargetPort: intstr.FromInt32(AgentPort), Protocol: corev1.ProtocolTCP},
+				{Name: "sftp", Port: SFTPPort, TargetPort: intstr.FromInt32(SFTPPort), Protocol: corev1.ProtocolTCP},
+				{Name: "shim", Port: ShimPort, TargetPort: intstr.FromInt32(ShimPort), Protocol: corev1.ProtocolTCP},
 			},
 		},
 	}

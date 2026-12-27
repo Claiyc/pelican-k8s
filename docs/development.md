@@ -9,7 +9,7 @@ make generate         # deepcopy + CRDs after editing api/v1alpha1 (commit the o
 make images           # docker build of the four images (build/*.Dockerfile)
 ```
 
-Go 1.27.4 (`go.mod`). Images are multi-arch (`linux/amd64`, `linux/arm64`).
+Go 1.27.5 (`go.mod`). Images are multi-arch (`linux/amd64`, `linux/arm64`).
 CI builds and pushes both architectures on pushes to master; on a pull
 request it builds the images for `linux/amd64` only (for the Trivy scan) and
 cross-compiles the binaries for `linux/arm64`. A new push to a pull request
@@ -25,8 +25,9 @@ cancels the CI, Contract and CodeQL runs still going for the previous one.
 | Supply chain | `go test ./test/supplychain/` | nothing. Asserts every action is SHA-pinned with a version comment, every base image digest-pinned, and that no workflow grants a write token above the job that needs it |
 | Upstream | `go test ./test/upstream/` | the pinned Wings module. Diffs Wings' route table, remote client calls and `ProcessEnvironment` against what the gateway and agent handle |
 | Spike | `go test -tags spike ./test/spike -v` | Docker and internet. Runs the Paper egg through the agent and the shim in a yolk container against the fake Panel: install, start, done detection, stats, websocket auth, commands, stop, crash restart. CI runs it on every PR and push to master |
+| Panel plugin | `hack/test-panel-plugin.sh` | Docker, npm, jq, zip, internet. Packages the plugin like a release, runs the 3D view's own tests (`npm test` in `panel-plugin/topology-viewer`), imports it in the Panel image the chart deploys and renders every page it touches (`panel-plugin/tests/check.php`), also for a Wings node and with the gateway down. The gateway's answers are `info.json`, `servers.json`, `server.json` and `topology.json` in `panel-plugin/tests`, which the gateway's unit tests compare with the real ones. `PANEL_IMAGE=...` tests another Panel version. CI runs it with the contract suite, nightly against `ghcr.io/pelican/panel:latest` |
 | Contract (kind) | `hack/e2e-kind.sh` | Docker, kind, helm, kubectl (or `KUBECTL=oc`), internet. Throwaway kind cluster with the **real Pelican Panel** (our chart, SQLite) and pelican-k8s built from the working tree: node registration, egg import and server creation through the Panel's own services, install Job, auto-start, the e2e suite below, then Panel-side status, backup, suspension and deletion. CI runs it on every PR (`Contract` workflow) and nightly against `ghcr.io/pelican/panel:latest`, opening an `upstream` issue on failure. `PANEL_IMAGE=... hack/e2e-kind.sh` tests another Panel version, `KEEP=1` keeps the cluster |
-| Placement (kind) | `hack/e2e-placement.sh` | Docker, kind, helm, kubectl, internet. Throwaway kind cluster with three workers whose volumes carry no node affinity (local-path provisioner in shared mode), pelican-k8s built from the working tree, the fake Panel (`test/fakepanel/cmd/fakepanel`) and a shell egg (`test/placement/egg`). `test/placement` creates servers through the gateway and checks where the agent pod and the game pod run: start and stop, the agent's node cordoned with and without in-flight work, `preferAgentNode: false`, a drain, either pod deleted while running, a console kept open while the agent pod is deleted, a crash without restart, the agent of a stopped server drained, the allocation-IP node pin. Nodes are made unfit by cordoning them. The chart is installed with `tls.enabled`, so every hop between the components runs over TLS (`TLS=false` turns it off). CI runs it on PRs touching the Go code, the images, the chart or the suite, on pushes to `master`, and nightly (`Placement` workflow). A failing scenario logs the GameServer status, both pods and the end of their containers' logs. A new push to a pull request cancels its running Placement run. `RUN=TestDrain` runs one scenario, `KEEP=1` keeps the cluster |
+| Placement (kind) | `hack/e2e-placement.sh` | Docker, kind, helm, kubectl, internet. Throwaway kind cluster with three workers whose volumes carry no node affinity (local-path provisioner in shared mode), pelican-k8s built from the working tree, the fake Panel (`test/fakepanel/cmd/fakepanel`) and a shell egg (`test/placement/egg`). `test/placement` creates servers through the gateway and checks where the agent pod and the game pod run: start and stop, the agent's node cordoned with and without in-flight work, `preferAgentNode: false`, a drain, either pod deleted while running, a console kept open while the agent pod is deleted, a crash without restart, the agent of a stopped server drained, the allocation-IP node pin, and that `kubectl exec` into a game pod is denied while neither the game process nor a `kubectl debug` container can read the shim token. Nodes are made unfit by cordoning them. `RUNTIME=gvisor` installs `runsc` from a pinned gVisor release on the workers, creates a `gvisor` RuntimeClass, checks it with a smoke pod and sets it as the default class's `runtimeClassName`; the gVisor-only scenarios then check that install Jobs, agent pods and game pods run on gVisor's kernel and that Wings reports memory, and that running out of memory OOM-kills the game container and is relayed to the GameServer, and log the cgroup files inside the sandbox. The gVisor job turns swap off first, since runsc leaves a sandbox's swap unlimited. In both runtimes `TestResizeInPlace` raises a running server's memory limit and has the game allocate above the old limit (runc must resize in place; under gVisor a failed resize must land on a new game pod) and `TestRuntimePerformance` logs rough storage, syscall and compute timings for comparing the two jobs. The chart is installed with `tls.enabled`, so every hop between the components runs over TLS (`TLS=false` turns it off). CI runs it on PRs touching the Go code, the images, the chart or the suite, on pushes to `master`, and nightly (`Placement` workflow), once with runc and once with `RUNTIME=gvisor` on the lifecycle and sandbox scenarios (*Placement on kind (gVisor)*). A failing scenario logs the GameServer status, both pods and the end of their containers' logs. A new push to a pull request cancels its running Placement run. `RUN=TestDrain` runs one scenario, `KEEP=1` keeps the cluster |
 | e2e | `go test -tags e2e ./test/e2e -v` | a deployed gateway and one server. Set `PELICAN_E2E_GATEWAY`, `PELICAN_E2E_TOKEN`, `PELICAN_E2E_PANEL_URL`, `PELICAN_E2E_SERVER` (and `PELICAN_E2E_SFTP`, `_SFTP_USER`, `_SFTP_PASSWORD`, `_INSECURE=true`) |
 
 ## Dev loop on a cluster
@@ -51,8 +52,9 @@ created.
 ## Wings as a dependency
 
 The agent imports `github.com/pelican/wings`. Six opt-in hooks are needed
-(ARCHITECTURE.md 6.3) and live on the `pelican-k8s-hooks` branch of the
-[Claiyc/wings](https://github.com/Claiyc/wings) fork, pinned in `go.mod`:
+(ARCHITECTURE.md 6.3). Hooks 1 to 5 are upstream since
+[pelican/wings#223](https://github.com/pelican/wings/pull/223), hook 6 since
+[pelican/wings#264](https://github.com/pelican/wings/pull/264).
 
 1. `server.WithEnvironmentFactory` / `server.WithInstaller` options on the server manager (Docker stays the default)
 2. `server.ImageAndStopConfigurable` and `server.Attachable` interfaces for the image, stop configuration and attach calls
@@ -61,12 +63,19 @@ The agent imports `github.com/pelican/wings`. Six opt-in hooks are needed
 5. `server.WithTransfersIntoExistingServers`, so an incoming transfer fills the agent's (empty, offline) server under its power lock instead of being refused
 6. `server.WithRestoreTLSConfig`, the TLS configuration of each backup restore download, so the agent's trust in the gateway follows the internal CA bundle
 
-Bumping Wings: bring `pelican-k8s-hooks` up to date with upstream, push, point
-the `replace` line at the new tip
-(`go mod edit -replace github.com/pelican/wings=github.com/Claiyc/wings@<commit> && go mod tidy`),
+`go.mod` requires an upstream Wings commit and has no `replace`.
+
+Bumping Wings: `go get github.com/pelican/wings@<commit or tag> && go mod tidy`,
 run `go test ./test/upstream/ ./...` and the spike, and update the upstream
 basis in `docs/wings-panel-contract.md`. The *Upstream drift* workflow tests
-the tip of the hooks branch nightly and warns when the `replace` is behind it.
+upstream `main` nightly and reports in its summary when the pin is behind it.
+
+A new hook is proposed to pelican/wings as an opt-in change. Until it is
+merged, `go.mod` can replace Wings with a fork branch that is upstream `main`
+plus that change
+(`go mod edit -replace github.com/pelican/wings=<fork module>@<commit> && go mod tidy`);
+drop the `replace` (`go mod edit -dropreplace github.com/pelican/wings`) once
+it is merged.
 
 ## Code map
 
@@ -74,7 +83,7 @@ the tip of the hooks branch nightly and warns when the `replace` is behind it.
 |---|---|
 | `internal/shim/supervisor` | PTY process supervisor (PID 1 of the game pod); connects to the agent pod and serves it |
 | `internal/shim/protocol` | JSON-lines protocol, token handshake, the agent's listener and client |
-| `internal/shim/cgroup` | cgroup v2 and `/proc/net/dev` sampling |
+| `internal/shim/cgroup` | cgroup v2 and `/proc/net/dev` sampling; `/proc` process sampling where there is no cgroup v2 (gVisor) |
 | `internal/shim/prepare` | PVC layout, entrypoint probe, install-run |
 | `internal/shim/ringbuf` | the console history buffer |
 | `internal/agent/app` | Wings boot sequence without Docker |
@@ -94,6 +103,8 @@ the tip of the hooks branch nightly and warns when the `replace` is behind it.
 | `internal/gateway/metallb` | the addresses MetalLB hands out, offered in the Panel's allocation form |
 | `internal/gateway/crashwatch` | sets `desired: Stopped` for a server whose process crashed and stayed offline (ARCHITECTURE.md 8.3) |
 | `internal/gateway/wsproxy`, `sftprelay`, `jwtx` | websocket relay, SFTP relay, JWT re-signing |
+| `panel-plugin/pelican-k8s` | the optional Panel plugin (ARCHITECTURE.md 5.10); `hack/package-panel-plugin.sh` packages it for a release |
+| `panel-plugin/topology-viewer` | the 3D view of the plugin's Topology tab, in JavaScript with three.js. `layout.js` places nodes and pods, `stage.js` draws them, `index.js` is the interface around them. esbuild bundles it into the plugin's `resources/dist/`, which is not committed: `npm ci --ignore-scripts && npm run build` |
 | `test/placement`, `hack/e2e-placement.sh`, `hack/kind-placement.yaml` | the placement suite on kind (Tests above; `Placement` workflow) |
 | `hack/e2e-kind.sh`, `hack/kind-config.yaml` | the contract suite on kind (Tests above; `Contract` workflow) |
 
@@ -101,8 +112,8 @@ the tip of the hooks branch nightly and warns when the `replace` is behind it.
 
 | What | How | Where to look |
 |---|---|---|
-| Go modules, GitHub Actions, base images | Dependabot daily PRs (`.github/dependabot.yml`, Kubernetes libraries grouped) | Pull requests |
-| Wings | Pinned by hand (fork branch + `replace`); the nightly *Upstream drift* workflow tests against the tip of `pelican-k8s-hooks`, warns when the pin is behind it, opens an issue when the latest Wings release is not merged into the pinned commit and opens or updates an `upstream` issue when it breaks | Issues labelled `upstream` |
+| Go modules, GitHub Actions, base images, the 3D view's npm packages | Dependabot PRs, daily, for npm weekly (`.github/dependabot.yml`, Kubernetes libraries grouped) | Pull requests |
+| Wings | Pinned by hand to an upstream commit; the nightly *Upstream drift* workflow tests against upstream `main`, reports when the pin is behind it, opens an issue when the pinned commit does not contain the latest Wings release and opens or updates an `upstream` issue when it breaks | Issues labelled `upstream` |
 | Pelican Panel | The same workflow runs `hack/check-panel-contract.sh` against the latest Panel image (diffing it with `docs/wings-panel-contract.md`), compares the chart `appVersion` with the latest Panel release and opens an issue | Issues labelled `upstream` |
 | Known CVEs in Go dependencies | `govulncheck` in CI on every push and PR; fails when a reachable vulnerability has a fixed version, findings without a fix go to the step summary | CI job *Build and test* |
 | CVEs in the container images | Trivy scans all four images on every push, HIGH/CRITICAL, fixed vulnerabilities only, uploaded as SARIF | Security → Code scanning |

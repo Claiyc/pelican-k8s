@@ -53,6 +53,7 @@ file against it when the file starts with
 | `gateway.advertisedVersion` | `1.0.0` | Wings version reported in `User-Agent` and `/api/system` |
 | `gateway.allowedOrigins` | `[]` | Extra websocket origins |
 | `gateway.externalIPs` | `[]` | Addresses returned by `/api/system/ips` (falls back to the default class's `exposure.externalIPs`, then the MetalLB pools with `gateway.metallb.discoverPools`, then node addresses) |
+| `gateway.nodePortRange` | `30000-32767` | The API server's `--service-node-port-range`, which it does not publish. The Panel plugin uses it to warn about allocation ports; it blocks nothing |
 | `gateway.metallb.discoverPools` / `.poolNames` / `.maxAddresses` | `false` / `[]` / `256` | Offer MetalLB `IPAddressPool` addresses from `/api/system/ips` (empty `poolNames` = every pool) |
 | `gateway.remoteURL` | `http://<release>-gateway.<ns>.svc:8081` (`https://` with `tls.enabled`) | How agents reach the gateway; with `tls.enabled` an `https` URL whose host goes on the gateway's certificate |
 | `gateway.resyncInterval` | `15m` | Panel/cluster drift check |
@@ -62,6 +63,8 @@ file against it when the file starts with
 | `gateway.sftp.service.type` / `.port` / `.nodePort` / `.annotations` | `NodePort` / `2022` / `30022` / `{}` | How users reach SFTP |
 | `gateway.sftp.keyOnly` | `false` | Disable SFTP password logins |
 | `gateway.sftp.hostKeySecret` | `pelican-gateway-sftp-hostkey` | Secret holding the generated SSH host key |
+| `gateway.sftp.maxPendingConnections` | `128` | SFTP connections in the SSH handshake (login included) at once; more are closed |
+| `gateway.sftp.maxPendingConnectionsPerIP` | `16` | The same per client IP (IPv6: per /64); raise it behind a proxy that hides client addresses |
 | `gateway.ingress.*` | disabled | Ingress for the Wings API (needs long timeouts, see docs) |
 | `gateway.route.*` | disabled | OpenShift Route alternative (edge TLS, 16m timeout annotation) |
 | `gateway.resources` / `operator.resources` | 10m CPU and 64Mi requested, 512Mi memory limit | Pod resources |

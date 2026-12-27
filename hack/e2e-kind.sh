@@ -26,6 +26,8 @@ KIND=${KIND:-kind}
 GW_FQDN=${GW_FQDN:-pelican-k8s-gateway.pelican-system.svc}
 GW_PORT=${GW_PORT:-8080}
 GW_SFTP_ALIAS=${GW_SFTP_ALIAS:-pelican-k8s-gateway-sftp.pelican-system.svc}
+# The Panel as the gateway and the e2e websocket Origin see it, inside the cluster.
+PANEL_URL=http://pelican-panel.pelican.svc # NOSONAR: the Panel Service is plain HTTP inside the throwaway cluster
 KUBECTL_BIN=${KUBECTL:-kubectl}   # e.g. KUBECTL=oc on machines without kubectl
 export KUBECONFIG=${KUBECONFIG:-$HOME/.kube/kind-$CLUSTER}
 kubectl() { command "$KUBECTL_BIN" "$@"; }
@@ -42,6 +44,21 @@ tinker() {
     return 1
   fi
   printf '%s\n' "$out" | tail -n "${2:-1}"
+}
+# tinker for a statement that is safe to run again after SQLite refused it with
+# "database is locked": the Panel's queue worker shares the SQLite file and can
+# still hold the write lock just after a job's status changed. A refused
+# statement is rolled back, so it is retried a few times.
+tinker_retry_locked() {
+  local out i
+  for i in 1 2 3 4 5; do
+    if out=$(tinker "$@" 2>&1); then printf '%s\n' "$out"; return 0; fi
+    [[ "$out" == *"database is locked"* ]] || break
+    echo "database is locked, retrying ($i)" >&2
+    sleep 2
+  done
+  printf '%s\n' "$out" >&2
+  return 1
 }
 # The Panel's view of the server state, asked from the gateway (an enum on current Panels, a string on older ones).
 panel_status() { tinker '$x = App\Models\Server::find(1)->retrieveStatus(); echo $x instanceof BackedEnum ? $x->value : $x, PHP_EOL;' || true; }
@@ -84,7 +101,7 @@ docker pull -q "$GAME_IMAGE" >/dev/null && "$KIND" load docker-image --name "$CL
 
 log "Pelican Panel (chart, SQLite)"
 kubectl create namespace pelican
-PANEL_SET=(--set panel.url=http://pelican-panel.pelican.svc --set database.connection=sqlite --set persistence.enabled=true)
+PANEL_SET=(--set panel.url="$PANEL_URL" --set database.connection=sqlite --set persistence.enabled=true)
 [[ -n "$PANEL_IMAGE" ]] && PANEL_SET+=(--set "image.repository=${PANEL_IMAGE%%:*}" --set "image.tag=${PANEL_IMAGE##*:}")
 helm install pelican-panel charts/pelican-panel -n pelican "${PANEL_SET[@]}" --wait --timeout 10m >/dev/null
 kubectl -n pelican rollout status deploy/pelican-panel --timeout=5m
@@ -105,7 +122,7 @@ tinker 'foreach (range(30565, 30567) as $p) { App\Models\Allocation::firstOrCrea
 log "pelican-k8s (chart)"
 helm install pelican-k8s charts/pelican-k8s -n pelican-system --create-namespace \
   --set image.registry=pelican-k8s --set image.tag="$TAG" --set image.pullPolicy=Never \
-  --set gateway.panelURL=http://pelican-panel.pelican.svc --set gateway.nodeTokenID="$TOKEN_ID" --set gateway.nodeToken="$TOKEN" \
+  --set gateway.panelURL="$PANEL_URL" --set gateway.nodeTokenID="$TOKEN_ID" --set gateway.nodeToken="$TOKEN" \
   --set gateway.sftp.service.type=ClusterIP \
   --set defaultClass.spec.exposure.mode=NodePort --set "defaultClass.spec.exposure.externalIPs[0]=$NODE_IP" \
   --set defaultClass.spec.storage.storageClassName=standard --set defaultClass.spec.storage.scratch.type=EmptyDir \
@@ -169,9 +186,12 @@ game_pod_gone() {
 }
 
 log "test/e2e against the gateway"
-PELICAN_E2E_GATEWAY=$G PELICAN_E2E_TOKEN=$TOKEN PELICAN_E2E_PANEL_URL=http://pelican-panel.pelican.svc PELICAN_E2E_SERVER=$UUID \
-  PELICAN_E2E_SFTP=127.0.0.1:12022 PELICAN_E2E_SFTP_USER=admin PELICAN_E2E_SFTP_PASSWORD="$ADMIN_PW" \
-  go test -count=1 -tags e2e ./test/e2e -v -timeout 20m
+(
+  export PELICAN_E2E_PANEL_URL=$PANEL_URL # NOSONAR: the Panel Service is plain HTTP inside the throwaway cluster
+  PELICAN_E2E_GATEWAY=$G PELICAN_E2E_TOKEN=$TOKEN PELICAN_E2E_SERVER=$UUID \
+    PELICAN_E2E_SFTP=127.0.0.1:12022 PELICAN_E2E_SFTP_USER=admin PELICAN_E2E_SFTP_PASSWORD="$ADMIN_PW" \
+    go test -count=1 -tags e2e ./test/e2e -v -timeout 20m
+)
 # The power test ends with a stop over the websocket.
 game_pod_gone
 
@@ -202,7 +222,7 @@ done
 # The archive came from the first server's agent: its eula.txt is in the new server.
 eula=$(curl -sf -H "Authorization: Bearer $TOKEN" "$G/api/servers/$NEW/files/contents?file=%2Feula.txt")
 echo "restored eula.txt: $eula"; [[ "$eula" = "eula=true" ]]
-tinker 'app(App\Services\Servers\ServerDeletionService::class)->handle(App\Models\Server::where("uuid", "'"$NEW"'")->firstOrFail()); echo "restored server deleted", PHP_EOL;'
+tinker_retry_locked 'app(App\Services\Servers\ServerDeletionService::class)->handle(App\Models\Server::where("uuid", "'"$NEW"'")->firstOrFail()); echo "restored server deleted", PHP_EOL;'
 tinker '$s = App\Models\Server::find(1); app(App\Services\Servers\SuspensionService::class)->handle($s, App\Enums\SuspendAction::Suspend); echo "suspended", PHP_EOL;'
 for i in $(seq 1 40); do st=$(panel_status); [[ "$st" = offline ]] && break; sleep 5; done
 echo "after suspend=$st"; [[ "$st" = offline ]]

@@ -11,9 +11,14 @@ updates:
       golang-x:
         patterns: ["golang.org/x/*"]
     ignore:
-      # Wings is pinned to the hooks fork branch; bumped by hand (docs/development.md).
+      # Wings is pinned by hand to an upstream commit (docs/development.md).
       - dependency-name: github.com/pelican/wings
-      - dependency-name: github.com/Claiyc/wings
+      # controller-runtime is pinned to a main-branch commit: no release yet
+      # builds against k8s.io v0.38 (v0.25.x still uses structured-merge-diff
+      # v6). The pseudo-version sorts below v0.25.3, so without this Dependabot
+      # would "upgrade" back to a broken release. Drop once v0.26.0 is out.
+      - dependency-name: sigs.k8s.io/controller-runtime
+        versions: ["< 0.26.0"]
   - package-ecosystem: github-actions
     directory: /
     schedule: {interval: daily}
@@ -24,6 +29,15 @@ updates:
       # arrive as separate pull requests, each of which fails on its own.
       codeql-action:
         patterns: ["github/codeql-action*"]
+    ignore:
+      # The v2.6.0 action image cannot be pulled: its GHCR index lists
+      # manifests that return 404 (ossf/scorecard-action#1752). A later
+      # release is still offered; drop this once v2.6.0 pulls again.
+      - dependency-name: ossf/scorecard-action
+        versions: ["2.6.0"]
+  - package-ecosystem: npm
+    directory: /panel-plugin/topology-viewer
+    schedule: {interval: weekly}
   - package-ecosystem: docker
     directories: ["/build"]
     schedule: {interval: daily}

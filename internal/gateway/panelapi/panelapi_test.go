@@ -20,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -32,6 +33,7 @@ import (
 	"github.com/Claiyc/pelican-k8s/internal/gateway/panel"
 	"github.com/Claiyc/pelican-k8s/internal/gateway/serversync"
 	"github.com/Claiyc/pelican-k8s/internal/gateway/store"
+	"github.com/Claiyc/pelican-k8s/internal/httpserver/httpservertest"
 	"github.com/Claiyc/pelican-k8s/internal/operator/names"
 	"github.com/Claiyc/pelican-k8s/test/fakepanel"
 )
@@ -45,6 +47,9 @@ const (
 	uuid      = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
 	otherUUID = "9a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
 )
+
+// defaultUUID names uuid where a parameter shadows it.
+const defaultUUID = uuid
 
 // agentCall is one request the fake agent received.
 type agentCall struct {
@@ -66,6 +71,9 @@ type fixture struct {
 	stateStatus int
 	// backupStatus, when set, is the agent's answer to backup calls.
 	backupStatus int
+	// stateHang, when set, makes the fake agent hold state requests until the
+	// caller gives up.
+	stateHang bool
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -108,14 +116,18 @@ func newFixture(t *testing.T) *fixture {
 		b, _ := io.ReadAll(r.Body)
 		f.mu.Lock()
 		f.agentCall = append(f.agentCall, agentCall{r.Method, r.URL.RequestURI(), r.Header.Get("Authorization"), string(b)})
-		status, backupStatus := f.stateStatus, f.backupStatus
+		status, backupStatus, hang := f.stateStatus, f.backupStatus, f.stateHang
 		f.mu.Unlock()
 		if backupStatus != 0 && strings.Contains(r.URL.Path, "/backup") {
 			w.WriteHeader(backupStatus)
 			return
 		}
 		w.Header().Set("User-Agent", "Pelican Wings/agent (id:secret)")
-		if r.URL.Path == "/api/servers/"+uuid {
+		if strings.HasPrefix(r.URL.Path, "/api/servers/") && strings.Count(r.URL.Path, "/") == 3 {
+			if hang {
+				<-r.Context().Done()
+				return
+			}
 			if status != 200 {
 				w.WriteHeader(status)
 				return
@@ -182,9 +194,19 @@ func (f *fixture) create() {
 
 func (f *fixture) addPod() {
 	f.t.Helper()
+	f.addPodFor(uuid)
+}
+
+// addPodFor gives a server a ready agent pod and its agent Secret.
+func (f *fixture) addPodFor(uuid string) {
+	f.t.Helper()
 	ctx := context.Background()
 	started := true
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: names.AgentPod(uuid), Namespace: ns, UID: "agent-pod-1"}}
+	uid := types.UID("agent-pod-1")
+	if uuid != defaultUUID {
+		uid = types.UID("agent-pod-" + uuid)
+	}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: names.AgentPod(uuid), Namespace: ns, UID: uid}}
 	if err := f.c.Create(ctx, pod); err != nil {
 		f.t.Fatal(err)
 	}
@@ -437,6 +459,82 @@ func TestGetServerUsesAgentState(t *testing.T) {
 	if !strings.Contains(body, `"from":"agent"`) {
 		t.Fatalf("list = %s", body)
 	}
+}
+
+func TestListServersBoundsAgentPolls(t *testing.T) {
+	oldParallel, oldBudget := listParallel, listBudget
+	listParallel, listBudget = 2, 300*time.Millisecond
+	t.Cleanup(func() { listParallel, listBudget = oldParallel, oldBudget })
+
+	f := newFixture(t)
+	uuids := f.addRunningServers(t, 5)
+
+	// Answering agents: every entry comes from its agent.
+	list, _ := f.listServers(t, len(uuids))
+	for _, e := range list {
+		if e["from"] != "agent" {
+			t.Fatalf("entry not from its agent: %v", e)
+		}
+	}
+
+	// Hanging agents: one at a time they would take 900 ms each, 5.4 s in all,
+	// past the Panel's 5 s. The list answers within its budget instead, from
+	// the GameServers.
+	f.mu.Lock()
+	f.stateHang = true
+	f.mu.Unlock()
+	time.Sleep(5 * time.Millisecond) // past the state cache TTL
+	start := time.Now()
+	list, body := f.listServers(t, len(uuids))
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("list took %s", took)
+	}
+	seen := map[string]bool{}
+	for _, e := range list {
+		u, _ := e["configuration"].(map[string]any)["uuid"].(string)
+		if e["state"] != "running" || e["from"] != nil {
+			t.Fatalf("entry %s not from its GameServer: %v", u, e)
+		}
+		seen[u] = true
+	}
+	for _, u := range uuids {
+		if !seen[u] {
+			t.Fatalf("server %s missing from %s", u, body)
+		}
+	}
+}
+
+// addRunningServers adds n Panel servers next to uuid and creates each one
+// with an agent pod and a running process; it returns all their UUIDs.
+func (f *fixture) addRunningServers(t *testing.T, n int) []string {
+	t.Helper()
+	uuids := []string{uuid}
+	for i := range n {
+		u := fmt.Sprintf("%08d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", i)
+		f.fp.Add(&fakepanel.Server{UUID: u, Settings: fakepanel.PaperSettings(u, 30566+i, 1024), ProcessConfiguration: fakepanel.PaperProcessConfiguration()})
+		uuids = append(uuids, u)
+	}
+	for _, u := range uuids {
+		if err := f.h.Sync.Create(context.Background(), u, false); err != nil {
+			t.Fatal(err)
+		}
+		f.addPodFor(u)
+		if err := f.st.PatchStatus(context.Background(), u, map[string]any{"process": map[string]any{"state": "running"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return uuids
+}
+
+// listServers calls GET /api/servers and wants a 200 with want entries.
+func (f *fixture) listServers(t *testing.T, want int) ([]map[string]any, string) {
+	t.Helper()
+	code, body := f.node("GET", "/api/servers", "")
+	var list []map[string]any
+	if err := json.Unmarshal([]byte(body), &list); err != nil || code != 200 || len(list) != want {
+		t.Fatalf("list: %d %s (%v)", code, body, err)
+	}
+	return list, body
 }
 
 func TestCreateServer(t *testing.T) {
@@ -893,7 +991,7 @@ func TestBackupDownloadRefreshesOwnTokens(t *testing.T) {
 		}
 		return c
 	}
-	issuedAt := func(h http.Handler, token string) time.Time {
+	agentClaims := func(h http.Handler, token string) *jwtx.Claims {
 		t.Helper()
 		srv := httptest.NewServer(h)
 		defer srv.Close()
@@ -906,11 +1004,15 @@ func TestBackupDownloadRefreshesOwnTokens(t *testing.T) {
 		if err != nil || got.IssuedAt == nil {
 			t.Fatalf("agent token: %v %+v", err, got)
 		}
-		return got.IssuedAt.Time
+		return got
 	}
+	issuedAt := func(h http.Handler, token string) time.Time { return agentClaims(h, token).IssuedAt.Time }
 	own := signToken(t, nodeToken, claims(gatewayIssuer))
-	if at := issuedAt(f.h.BackupDownload(), own); time.Since(at) > time.Minute {
-		t.Fatalf("a gateway token must be re-issued now, iat = %s", at)
+	if got := agentClaims(f.h.BackupDownload(), own); time.Since(got.IssuedAt.Time) > time.Minute {
+		t.Fatalf("a gateway token must be re-issued now, iat = %s", got.IssuedAt.Time)
+	} else if got.NotBefore == nil || got.IssuedAt.Sub(got.NotBefore.Time) != jwtx.NotBeforeSkew {
+		// Wings checks nbf against the agent's clock, which can be behind.
+		t.Fatalf("nbf must be %s before iat: %+v", jwtx.NotBeforeSkew, got.Payload)
 	}
 	if at := issuedAt(f.h.BackupDownload(), signToken(t, nodeToken, claims("https://panel.example"))); at.Unix() != old.Unix() {
 		t.Fatalf("a Panel token must keep its iat, got %s", at)
@@ -918,11 +1020,8 @@ func TestBackupDownloadRefreshesOwnTokens(t *testing.T) {
 	if at := issuedAt(f.h.Routes(), own); at.Unix() != old.Unix() {
 		t.Fatalf("the public route must not refresh tokens, got %s", at)
 	}
-	if !strings.Contains(f.h.sourceBackupToken(otherUUID, "b"), ".") {
-		t.Fatal("no token")
-	}
 	minted, _, err := jwtx.Verify([]byte(f.h.sourceBackupToken(otherUUID, "b")), []byte(nodeToken))
-	if err != nil || minted.Issuer != gatewayIssuer {
+	if err != nil || minted.Issuer != gatewayIssuer || minted.NotBefore == nil || minted.IssuedAt.Sub(minted.NotBefore.Time) != jwtx.NotBeforeSkew {
 		t.Fatalf("minted token: %v %+v", err, minted)
 	}
 }
@@ -1169,5 +1268,42 @@ func TestWebsocket(t *testing.T) {
 	b, _ := io.ReadAll(res.Body)
 	if string(b) != "ws for "+uuid {
 		t.Fatalf("body = %q", b)
+	}
+}
+
+// Requests that authenticate leave the server's unauthenticated deadline
+// behind, so uploads, downloads, transfers and long Panel calls are not cut
+// off; the others keep it.
+func TestAuthenticatedRequestsClearDeadlines(t *testing.T) {
+	f := newFixture(t)
+	f.create()
+	fileTok := signToken(t, nodeToken, fileClaims("file-download", time.Now().Add(time.Hour)))
+	otherTok := signToken(t, "other", fileClaims("file-download", time.Now().Add(time.Hour)))
+	// A server the Panel does not know: refused after the token checked out.
+	transferTok := signToken(t, nodeToken, transferClaims(otherUUID, "transfer", time.Now().Add(time.Minute)))
+	for _, tc := range []struct {
+		name, method, path, auth string
+		cleared                  bool
+	}{
+		{"node token", "GET", "/api/system", "Bearer " + nodeToken, true},
+		{"wrong node token", "GET", "/api/system", "Bearer nope", false},
+		{"no node token", "GET", "/api/system", "", false},
+		{"signed download", "GET", "/download/file?token=" + fileTok, "", true},
+		{"download signed by another key", "GET", "/download/file?token=" + otherTok, "", false},
+		{"transfer token", "POST", "/api/transfers", "Bearer " + transferTok, true},
+		{"transfer without token", "POST", "/api/transfers", "", false},
+		{"unknown path", "POST", "/nope", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader("{}"))
+			if tc.auth != "" {
+				req.Header.Set("Authorization", tc.auth)
+			}
+			rec := httpservertest.NewRecorder()
+			f.h.Routes().ServeHTTP(rec, req)
+			if rec.Cleared() != tc.cleared {
+				t.Fatalf("cleared = %v (status %d)", rec.Cleared(), rec.Code)
+			}
+		})
 	}
 }

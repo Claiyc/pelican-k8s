@@ -2,6 +2,9 @@ package v1alpha1
 
 import (
 	corev1 "k8s.io/api/core/v1"
+	// Kept on the deprecated alias package: controller-gen v0.23 only renders
+	// JSON from this path as an untyped preserve-unknown-fields schema; the new
+	// k8s.io/apiextensions-api path would add `type: object` to the CRDs.
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -60,6 +63,47 @@ const (
 	ConditionNodeLost        = "NodeLost"
 	ConditionOrphaned        = "Orphaned"
 	ConditionDiskShrink      = "DiskShrinkRefused"
+	// ConditionRuntimeClassReady is present while the class names a
+	// RuntimeClass, and False while one it names does not exist.
+	ConditionRuntimeClassReady = "RuntimeClassReady"
+)
+
+// Condition reasons that something besides the operator reads: the gateway
+// derives a server's problems from them (ARCHITECTURE.md 5.10).
+const (
+	// GamePodReady is False with one of these while a start is held up.
+	ReasonUnschedulable    = "Unschedulable"
+	ReasonWaitingForVolume = "WaitingForVolume"
+	// ReasonImagePullFailed: kubelet cannot get an image of the game pod.
+	ReasonImagePullFailed = "ImagePullFailed"
+	ReasonStarting        = "Starting"
+	ReasonShimNotAttached = "ShimNotAttached"
+
+	// ExposureReady is False with one of these.
+
+	// ReasonPortOutOfRange: the API server refuses an allocation port as a
+	// NodePort. The server is not started until that is fixed.
+	ReasonPortOutOfRange = "PortOutOfRange"
+	// ReasonAllocationIPNotOnNode: under NodePort (externalTrafficPolicy
+	// Local) and HostPort, the allocation IP belongs to no node of a multi-node
+	// cluster, so the pod cannot run where that address delivers traffic.
+	ReasonAllocationIPNotOnNode = "AllocationIPNotOnNode"
+	// ReasonAddressMismatch: the two Services of a split exposure were given
+	// different addresses.
+	ReasonAddressMismatch = "AddressMismatch"
+	ReasonServiceError    = "ServiceError"
+	// ReasonAddressPending: the load balancer has not given an address yet.
+	ReasonAddressPending = "Pending"
+
+	// RecreatePending is True with one of these while the game pod is
+	// recreated for its shared LoadBalancer address (ARCHITECTURE.md 9.3).
+
+	// ReasonSharedIPNodeMismatch: it runs apart from the other game pods on
+	// the address.
+	ReasonSharedIPNodeMismatch = "SharedIPNodeMismatch"
+	// ReasonSharedIPPortsOutdated: it predates the named ports its Service
+	// targets.
+	ReasonSharedIPPortsOutdated = "SharedIPPortsOutdated"
 )
 
 // PanelSpec mirrors the server as the Panel describes it. It is written by the
@@ -76,12 +120,12 @@ type PanelSpec struct {
 	// configuration; the operator reads only uuid, meta.name, egg.id, suspended,
 	// container.image, build.* and allocations.*.
 	// +kubebuilder:pruning:PreserveUnknownFields
-	Settings apiextensionsv1.JSON `json:"settings"`
+	Settings apiextensionsv1.JSON `json:"settings"` //nolint:govet,staticcheck // see the import
 	// EnvironmentSecretRef names the Secret holding the egg variables (`settings.environment`).
 	EnvironmentSecretRef corev1.LocalObjectReference `json:"environmentSecretRef"`
 	// ProcessConfiguration is the raw `process_configuration` object from the Panel.
 	// +kubebuilder:pruning:PreserveUnknownFields
-	ProcessConfiguration apiextensionsv1.JSON `json:"processConfiguration"`
+	ProcessConfiguration apiextensionsv1.JSON `json:"processConfiguration"` //nolint:govet,staticcheck // see the import
 	// PanelRevision is a hash of the settings and process configuration last applied.
 	PanelRevision string `json:"panelRevision,omitempty"`
 }

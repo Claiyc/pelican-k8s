@@ -1,4 +1,4 @@
-package controller
+package render
 
 import (
 	"fmt"
@@ -11,16 +11,11 @@ import (
 	"github.com/Claiyc/pelican-k8s/api/v1alpha1"
 )
 
-// reasonAllocationIPNotOnNode marks NodePort (externalTrafficPolicy Local) and
-// HostPort servers whose allocation IP belongs to no node of a multi-node
-// cluster: the pod cannot be placed where that address delivers traffic.
-const reasonAllocationIPNotOnNode = "AllocationIPNotOnNode"
-
-// pinsToAllocationNode reports whether the class's exposure only serves the
+// PinsToAllocationNode reports whether the class's exposure only serves the
 // allocation IP from the node that owns it: HostPort, and NodePort with
 // externalTrafficPolicy Local (kube-proxy then forwards only on nodes running
 // the pod).
-func pinsToAllocationNode(ex v1alpha1.ExposureSpec) bool {
+func PinsToAllocationNode(ex v1alpha1.ExposureSpec) bool {
 	switch ex.Mode {
 	case v1alpha1.ExposureHostPort:
 		return true
@@ -62,13 +57,13 @@ func nodeAddresses(n *corev1.Node) map[string]bool {
 	return out
 }
 
-// allocationNodes resolves the nodes the game pod must run on so that its
+// AllocationNodes resolves the nodes the game pod must run on so that its
 // allocation IP serves traffic: the nodes whose InternalIP or ExternalIP
 // covers every allocation IP. It returns the sorted node names, or a message
 // for the ExposureReady condition when no node qualifies. A single-node
 // cluster needs no pin: every address that reaches the cluster (e.g. a public
 // IP NATed to the node) reaches the pod's node.
-func allocationNodes(nodes []corev1.Node, ips []string, mode v1alpha1.ExposureMode) ([]string, string) {
+func AllocationNodes(nodes []corev1.Node, ips []string, mode v1alpha1.ExposureMode) ([]string, string) {
 	want := pinIPs(ips)
 	if len(want) == 0 || len(nodes) <= 1 {
 		return nil, ""

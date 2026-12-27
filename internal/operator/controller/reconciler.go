@@ -84,6 +84,9 @@ type GameServerReconciler struct {
 	// agents' certificates (ARCHITECTURE.md 12.6); AgentTransport then
 	// carries the operator's certificate from its mounted Secret.
 	CertManager *certs.CertManager
+
+	// runtimeClasses remembers the RuntimeClasses recently seen to exist.
+	runtimeClasses runtimeClassSeen
 }
 
 // reader returns Reader, or the client when unset (tests).
@@ -109,11 +112,6 @@ const (
 // exponential backoff that cannot help. The regular requeue picks the server up
 // again once the class or the allocation changes.
 var errExposureBlocked = errors.New("exposure blocked")
-
-// reasonPortOutOfRange marks allocation ports the API server refuses as
-// NodePorts. computePhase reports it as Error: without a Service no player can
-// reach the server, so it must not look healthy in the Panel.
-const reasonPortOutOfRange = "PortOutOfRange"
 
 // scope carries everything a single reconcile needs.
 type scope struct {
@@ -171,7 +169,7 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 
-	err := r.reconcile(s)
+	err := r.reconcile(s) //nolint:contextcheck // the scope carries the reconcile context, as for every other step
 	if errors.Is(err, errExposureBlocked) {
 		err = nil
 	} else if err != nil {
@@ -204,6 +202,7 @@ func (r *GameServerReconciler) reconcile(s *scope) error {
 	if err := r.loadClassAndSettings(s); err != nil {
 		return err
 	}
+	r.checkRuntimeClasses(s)
 	if gone, err := r.migrateLegacy(s); err != nil || !gone {
 		return err
 	}
@@ -516,12 +515,12 @@ func (r *GameServerReconciler) ensureServices(s *scope) error {
 	// IP only from the node that owns it: pin the pod there.
 	pinProblem := ""
 	s.in.NodeNames = nil
-	if s.settings.HasAllocation() && pinsToAllocationNode(s.class.Spec.Exposure) {
+	if s.settings.HasAllocation() && render.PinsToAllocationNode(s.class.Spec.Exposure) {
 		nodes := &corev1.NodeList{}
 		if err := r.List(s.ctx, nodes); err != nil {
 			return err
 		}
-		s.in.NodeNames, pinProblem = allocationNodes(nodes.Items, s.settings.IPs(), s.class.Spec.Exposure.Mode)
+		s.in.NodeNames, pinProblem = render.AllocationNodes(nodes.Items, s.settings.IPs(), s.class.Spec.Exposure.Mode)
 	}
 	exposure := render.ExposureService(s.in)
 	key := types.NamespacedName{Namespace: s.gs.Namespace, Name: names.ExposureService(s.in.UUID())}
@@ -549,7 +548,7 @@ func (r *GameServerReconciler) ensureServices(s *scope) error {
 		s.gs.Status.Endpoints = nil
 		if s.class.Spec.Exposure.Mode == v1alpha1.ExposureHostPort && s.settings.HasAllocation() {
 			if pinProblem != "" {
-				r.setCondition(s, v1alpha1.ConditionExposureReady, metav1.ConditionFalse, reasonAllocationIPNotOnNode, pinProblem)
+				r.setCondition(s, v1alpha1.ConditionExposureReady, metav1.ConditionFalse, v1alpha1.ReasonAllocationIPNotOnNode, pinProblem)
 			} else {
 				r.setCondition(s, v1alpha1.ConditionExposureReady, metav1.ConditionTrue, "HostPort", "")
 			}
@@ -565,14 +564,14 @@ func (r *GameServerReconciler) ensureServices(s *scope) error {
 		// block allocations that a widened range accepts.
 		if s.class.Spec.Exposure.Mode == v1alpha1.ExposureNodePort && apierrors.IsInvalid(err) {
 			if bad := portsOutsideDefaultNodePortRange(s.settings.Ports()); len(bad) > 0 {
-				r.setCondition(s, v1alpha1.ConditionExposureReady, metav1.ConditionFalse, reasonPortOutOfRange,
+				r.setCondition(s, v1alpha1.ConditionExposureReady, metav1.ConditionFalse, v1alpha1.ReasonPortOutOfRange,
 					fmt.Sprintf("NodePort exposure needs allocation ports in the NodePort range; %s %s not (widen the API server's --service-node-port-range, move the allocation, or use LoadBalancer or HostPort exposure)",
 						joinPorts(bad), plural(len(bad), "is", "are")))
 				s.gs.Status.Endpoints = nil
 				return errExposureBlocked
 			}
 		}
-		r.setCondition(s, v1alpha1.ConditionExposureReady, metav1.ConditionFalse, "ServiceError", truncate(err.Error()))
+		r.setCondition(s, v1alpha1.ConditionExposureReady, metav1.ConditionFalse, v1alpha1.ReasonServiceError, truncate(err.Error()))
 		return err
 	}
 	if udp != nil {
@@ -582,7 +581,7 @@ func (r *GameServerReconciler) ensureServices(s *scope) error {
 		if err := r.applyService(s, udp); err != nil {
 			// The ports are not served as UDP until this Service exists.
 			s.gs.Status.Endpoints = nil
-			r.setCondition(s, v1alpha1.ConditionExposureReady, metav1.ConditionFalse, "ServiceError", truncate(err.Error()))
+			r.setCondition(s, v1alpha1.ConditionExposureReady, metav1.ConditionFalse, v1alpha1.ReasonServiceError, truncate(err.Error()))
 			return err
 		}
 	}
@@ -603,7 +602,7 @@ func (r *GameServerReconciler) ensureServices(s *scope) error {
 			other := ingressAddresses(half)
 			if len(other) > 0 && !sameAddresses(ips, other) {
 				s.gs.Status.Endpoints = nil
-				r.setCondition(s, v1alpha1.ConditionExposureReady, metav1.ConditionFalse, reasonAddressMismatch,
+				r.setCondition(s, v1alpha1.ConditionExposureReady, metav1.ConditionFalse, v1alpha1.ReasonAddressMismatch,
 					fmt.Sprintf("the TCP Service has %s and the UDP Service %s; the load balancer must give both the same address (check its sharing annotation)",
 						strings.Join(ips, ", "), strings.Join(other, ", ")))
 				s.requeue = requeueFast
@@ -616,23 +615,19 @@ func (r *GameServerReconciler) ensureServices(s *scope) error {
 		if len(ips) == 0 {
 			// Nothing is published while an address is missing.
 			s.gs.Status.Endpoints = nil
-			r.setCondition(s, v1alpha1.ConditionExposureReady, metav1.ConditionFalse, "Pending", pendingMessage(s))
+			r.setCondition(s, v1alpha1.ConditionExposureReady, metav1.ConditionFalse, v1alpha1.ReasonAddressPending, pendingMessage(s))
 			s.requeue = requeueFast
 			return nil
 		}
 	}
 	s.gs.Status.Endpoints = endpointsFor(ips, s.settings)
 	if pinProblem != "" {
-		r.setCondition(s, v1alpha1.ConditionExposureReady, metav1.ConditionFalse, reasonAllocationIPNotOnNode, pinProblem)
+		r.setCondition(s, v1alpha1.ConditionExposureReady, metav1.ConditionFalse, v1alpha1.ReasonAllocationIPNotOnNode, pinProblem)
 		return nil
 	}
 	r.setCondition(s, v1alpha1.ConditionExposureReady, metav1.ConditionTrue, "Ready", "")
 	return nil
 }
-
-// reasonAddressMismatch marks a split exposure whose two Services were given
-// different addresses.
-const reasonAddressMismatch = "AddressMismatch"
 
 // sameAddresses reports whether two Services have the same set of addresses.
 func sameAddresses(a, b []string) bool {
@@ -726,7 +721,7 @@ const lbPendingGrace = 2 * time.Minute
 func pendingMessage(s *scope) string {
 	const waiting = "waiting for the LoadBalancer address"
 	c := meta.FindStatusCondition(s.gs.Status.Conditions, v1alpha1.ConditionExposureReady)
-	if c == nil || c.Status != metav1.ConditionFalse || c.Reason != "Pending" {
+	if c == nil || c.Status != metav1.ConditionFalse || c.Reason != v1alpha1.ReasonAddressPending {
 		return waiting
 	}
 	if s.now.Sub(c.LastTransitionTime.Time) < lbPendingGrace {
@@ -902,6 +897,7 @@ func (r *GameServerReconciler) resolveImage(s *scope) error {
 			s.in.Argv = argv
 		}
 	}
+	s.in.ServerDirMounts = r.serverDirMounts(s, image)
 
 	pin := (cls.PinDigest == nil || *cls.PinDigest) && !neverPull && r.Resolver != nil
 	if !pin {
@@ -926,6 +922,26 @@ func (r *GameServerReconciler) resolveImage(s *scope) error {
 	}
 	s.in.Image = render.ContainerImageRef(image, digest)
 	return nil
+}
+
+// serverDirMounts returns the class's extra server directory paths for the
+// image, without duplicates and without paths the class's CRD should have
+// refused, which it reports with an event.
+func (r *GameServerReconciler) serverDirMounts(s *scope, image string) []string {
+	paths, _ := imageresolve.MatchOverride(image, s.class.Spec.ImageResolution.ServerDirMounts)
+	var out []string
+	seen := map[string]bool{}
+	for _, p := range paths {
+		if err := v1alpha1.CheckServerDirMount(p); err != nil {
+			r.event(s, corev1.EventTypeWarning, "ServerDirMountRefused", "class %s: serverDirMounts for %s: %v", s.class.Name, image, err)
+			continue
+		}
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // lastTermination returns a key for the last termination of the game
@@ -959,6 +975,30 @@ func nodeReady(n *corev1.Node) bool {
 		}
 	}
 	return false
+}
+
+// resizeFailed reports an in-place resize the kubelet failed to apply, with
+// its message. A resize still pending (Deferred or Infeasible) is newer than
+// such an error and keeps waiting in place, so it wins; so does a resize the
+// kubelet has not seen yet: an error observed for an older pod generation
+// belongs to an earlier resize.
+func resizeFailed(pod *corev1.Pod) (string, bool) {
+	msg, failed := "", false
+	for _, c := range pod.Status.Conditions {
+		if c.Status != corev1.ConditionTrue {
+			continue
+		}
+		switch {
+		case c.Type == corev1.PodResizePending:
+			return "", false
+		case c.Type == corev1.PodResizeInProgress && c.Reason == corev1.PodReasonError:
+			if c.ObservedGeneration != 0 && c.ObservedGeneration < pod.Generation {
+				continue
+			}
+			msg, failed = c.Message, true
+		}
+	}
+	return msg, failed
 }
 
 func resizeDeferred(pod *corev1.Pod) string {
@@ -1034,7 +1074,7 @@ func computePhase(s *scope) v1alpha1.Phase {
 	if s.settings != nil && s.settings.Suspended {
 		return v1alpha1.PhaseSuspended
 	}
-	if c := meta.FindStatusCondition(gs.Status.Conditions, v1alpha1.ConditionExposureReady); c != nil && c.Status == metav1.ConditionFalse && c.Reason == reasonPortOutOfRange {
+	if c := meta.FindStatusCondition(gs.Status.Conditions, v1alpha1.ConditionExposureReady); c != nil && c.Status == metav1.ConditionFalse && c.Reason == v1alpha1.ReasonPortOutOfRange {
 		return v1alpha1.PhaseError
 	}
 	if c := meta.FindStatusCondition(gs.Status.Conditions, v1alpha1.ConditionAgentReady); c != nil && c.Reason == "Error" {

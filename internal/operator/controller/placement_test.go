@@ -514,7 +514,7 @@ func TestSharedIPMovesToTheOthersNode(t *testing.T) {
 	h.agent.mu.Unlock()
 	game := h.pod()
 	h.reconcile(1)
-	if got := h.condReason(v1alpha1.ConditionRecreatePending); got != reasonSharedIPNodeMismatch {
+	if got := h.condReason(v1alpha1.ConditionRecreatePending); got != v1alpha1.ReasonSharedIPNodeMismatch {
 		t.Fatalf("RecreatePending %s", got)
 	}
 	if !slices.Contains(h.agent.Calls(), "power:stop") {
@@ -535,7 +535,7 @@ func TestSharedIPMovesToTheOthersNode(t *testing.T) {
 	}
 	h.bind(h.createGamePod(), "node-b")
 	h.reconcile(1)
-	if h.condReason(v1alpha1.ConditionRecreatePending) == reasonSharedIPNodeMismatch {
+	if h.condReason(v1alpha1.ConditionRecreatePending) == v1alpha1.ReasonSharedIPNodeMismatch {
 		t.Fatal("the pod on the others' node stays")
 	}
 	if h.agentPod() != nil {
@@ -568,7 +568,7 @@ func TestSharedIPRecreatesAPodWithoutTheNamedPorts(t *testing.T) {
 	h.agent.state = v1alpha1.ProcessRunning
 	h.agent.mu.Unlock()
 	h.reconcile(1)
-	if got := h.condReason(v1alpha1.ConditionRecreatePending); got != reasonSharedIPPortsOutdated {
+	if got := h.condReason(v1alpha1.ConditionRecreatePending); got != v1alpha1.ReasonSharedIPPortsOutdated {
 		t.Fatalf("RecreatePending %s", got)
 	}
 	if !slices.Contains(h.agent.Calls(), "power:stop") {
@@ -671,5 +671,29 @@ func TestSharedIPIgnoresNotReadyNodes(t *testing.T) {
 	}
 	if got := pinnedNode(&corev1.Pod{Spec: h.template(names.StatefulSet(uuid)).Spec}); got != "" {
 		t.Fatalf("game template pinned to %q", got)
+	}
+}
+
+// A failed in-place resize must not hold back the shared-address move: the
+// server is still stopped, and the recreated game pod carries the resources.
+func TestSharedIPMoveWinsOverAFailedResize(t *testing.T) {
+	h := startOn(t, metalLBClass(), "node-a", "node-a")
+	h.readyNodes("node-a", "node-b")
+	h.peerGamePod("peer-1", "node-b")
+	h.peerGamePod("peer-2", "node-b")
+	h.agent.mu.Lock()
+	h.agent.state = v1alpha1.ProcessRunning
+	h.agent.mu.Unlock()
+	game := h.pod()
+	game.Status.Conditions = append(game.Status.Conditions, corev1.PodCondition{Type: corev1.PodResizeInProgress, Status: corev1.ConditionTrue, Reason: corev1.PodReasonError})
+	if err := h.c.Status().Update(context.Background(), game); err != nil {
+		t.Fatal(err)
+	}
+	h.reconcile(1)
+	if got := h.condReason(v1alpha1.ConditionRecreatePending); got != v1alpha1.ReasonSharedIPNodeMismatch {
+		t.Fatalf("RecreatePending %s", got)
+	}
+	if !slices.Contains(h.agent.Calls(), "power:stop") {
+		t.Fatalf("the server must be stopped to move: calls %v", h.agent.Calls())
 	}
 }

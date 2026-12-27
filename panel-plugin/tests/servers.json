@@ -1,0 +1,21 @@
+{
+  "servers": [
+    {
+      "uuid": "00000002-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "name": "left over",
+      "problem": null,
+      "orphaned": true
+    },
+    {
+      "uuid": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "name": "game",
+      "problem": {
+        "code": "image_pull_failed",
+        "severity": "danger",
+        "since": "2026-01-02T03:04:05Z",
+        "message": "about ImagePullFailed"
+      },
+      "orphaned": false
+    }
+  ]
+}

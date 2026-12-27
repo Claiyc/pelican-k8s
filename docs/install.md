@@ -47,7 +47,7 @@ to the gateway (see `gateway.extraCA` and the OpenShift section).
 ## 3. Install the chart
 
 ```bash
-helm install pelican-k8s oci://ghcr.io/claiyc/pelican-k8s/charts/pelican-k8s --version 2.4.0 \
+helm install pelican-k8s oci://ghcr.io/claiyc/pelican-k8s/charts/pelican-k8s --version 2.8.0 \
   -n pelican-system --create-namespace \
   --set gateway.panelURL=https://panel.example.com \
   --set gateway.nodeTokenID=<token_id> \
@@ -188,6 +188,9 @@ kubectl -n pelican-servers describe gameserver gs-<uuid>
 The install runs as a Job (`gs-<uuid>-install-<n>`); its output streams to the
 Panel console and to `logs/install/<uuid>.log` on the server volume.
 
+The optional [Panel plugin](panel.md#9-the-pelican-k8s-plugin-optional) shows
+mistakes in this setup on the node's page.
+
 ## 5. OpenShift
 
 Set `openshift.enabled=true`. This binds `restricted-v2` to the game and agent
@@ -240,7 +243,7 @@ spec:
   sources:
     - repoURL: https://github.com/Claiyc/pelican-k8s.git
       path: charts/pelican-k8s
-      targetRevision: v2.4.0          # a tag, or the OCI chart oci://ghcr.io/claiyc/pelican-k8s/charts/pelican-k8s
+      targetRevision: v2.8.0          # a tag, or the OCI chart oci://ghcr.io/claiyc/pelican-k8s/charts/pelican-k8s
       helm:
         releaseName: pelican-k8s
         valueFiles: [$values/pelican-k8s/values.yaml]

@@ -12,6 +12,29 @@ kubectl -n pelican-servers logs gs-<uuid>-agent-0          # Wings logs
 kubectl -n pelican-servers get pods -l pelican-k8s.io/component=game   # every server that is on
 ```
 
+By default `kubectl exec` into a game pod is denied: the chart installs the
+admission policy `pelican-game-no-exec` while `admissionPolicies.enabled` and
+`admissionPolicies.denyGameExec` are both true. The exec'd process would carry
+the shim token, and the game process, with the same UID, could read it. Look
+inside a running game container with an ephemeral debug container instead. It
+has an environment of its own, and with `--target=game` it shares the game
+container's processes, so the game's files are reachable through
+`/proc/<game pid>/root`. Run it with the game pod's UID and no capabilities:
+
+```bash
+uid=$(kubectl -n pelican-servers get pod gs-<uuid>-0 -o jsonpath='{.spec.securityContext.runAsUser}')
+echo "{\"securityContext\":{\"runAsUser\":$uid}}" > debug.json
+kubectl -n pelican-servers debug -it gs-<uuid>-0 --target=game --image=busybox \
+  --profile=restricted --custom=debug.json
+# the game's files: ls /proc/<game pid>/root/home/container
+```
+
+Sharing the game container's processes needs a runtime that supports
+`--target`; runc and gVisor do (the placement suite checks both). Where a
+runtime does not, `ps` in the debug container lists only its own processes.
+An ephemeral container stays in the pod's spec until the pod is replaced. The
+agent pod (`kubectl exec gs-<uuid>-agent-0`) is not affected.
+
 Every server has an agent pod (`gs-<uuid>-agent-0`), which serves files, SFTP, the
 console and backups whether the game runs or not. The game pod (`gs-<uuid>-0`) is
 created when the server is started and removed when it is stopped, so a stopped
@@ -33,7 +56,7 @@ Status fields worth knowing:
 | `status.power.observedGeneration` | operator | Last `spec.power.generation` acted on |
 | `status.install.*` | both | Requested/prepared generation, Job name, result |
 | `metadata.annotations["pelican-k8s.io/transfer-in"]` | gateway | Start time of an incoming transfer; removed when it succeeds. The server is deleted when it fails, or after 24 h if the Panel still does not list it on this node |
-| `status.conditions` | operator (`Orphaned`: gateway) | `VolumeReady`, `ExposureReady`, `AgentReady`, `GamePodReady`, `AgentRelocating`, `InstallPrepared`, `Installed`, `ResizePending`, `RecreatePending`, `NodeLost`, `Orphaned`, `DiskShrinkRefused` |
+| `status.conditions` | operator (`Orphaned`: gateway) | `VolumeReady`, `ExposureReady`, `AgentReady`, `GamePodReady`, `AgentRelocating`, `InstallPrepared`, `Installed`, `ResizePending`, `RecreatePending`, `NodeLost`, `Orphaned`, `DiskShrinkRefused`, `RuntimeClassReady` (only while the class names a RuntimeClass) |
 
 `kubectl edit` is legitimate for `spec.power` (for example set `desired: Running`
 and bump `generation` to start a server without the Panel, or bump
@@ -131,8 +154,11 @@ Upgrading the Panel is independent; re-run the compatibility checks in
 | Symptom | Check |
 |---|---|
 | Node shows an exception in the Panel | `curl -H "Authorization: Bearer <token>" https://wings.../api/system`; the Panel caches system info for 6 minutes (`php artisan cache:clear`) |
+| Panel pages fail after a plugin was installed or updated | Set `PANEL_PLUGIN_SAFE_MODE=true` for the Panel, which then loads no plugin, and disable it under Admin → Plugins ([panel.md](panel.md#update-and-remove)) |
+| The Panel plugin lists a pelican-k8s node as "not pelican-k8s" | `curl -H "Authorization: Bearer <token>" https://wings.../api/pelican-k8s/v1/info`: `404` means the gateway is older than the plugin, or a proxy in front of it does not pass the path |
+| The Panel plugin names a server that is on the cluster but not listed on this node | At the last resync the Panel did not list it on this node (`Orphaned`), for example after *Force Delete* while the gateway was down. Nothing removes it by itself. Search the Panel for its UUID first: on another node it still exists there, and this is an old copy. When its data here is not needed, `kubectl delete gameserver gs-<uuid>`, which applies the class deletion policy to the volume |
 | `AgentReady=False` for long | `kubectl describe pod gs-<uuid>-agent-0`: image pulls, volume attach, agent logs (`failed to load server configuration from gateway, retrying` → NetworkPolicy/DNS) |
-| Server stays in `Starting`, `GamePodReady=False` | `Unschedulable`: no node has room for the game pod (or the agent has in-flight work and its node is full; the requirement lifts when the work ends). `WaitingForVolume`: the volume is still attached to the agent's old node. `ShimNotAttached`: `kubectl describe pod gs-<uuid>-0` for image pulls and the `probe-entrypoint` init container (unknown egg image layout); `kubectl logs gs-<uuid>-0` with no `connected to agent` line from the shim means it cannot reach `gs-<uuid>-agent:8082` (NetworkPolicy/DNS) or the handshake fails (TLS or the shim token; the agent logs `rejected shim connection`); the shim logs at Info and does not log the failed dials themselves |
+| Server stays in `Starting`, `GamePodReady=False` | `Unschedulable`: no node has room for the game pod (or the agent has in-flight work and its node is full; the requirement lifts when the work ends). `WaitingForVolume`: the volume is still attached to the agent's old node. `ImagePullFailed`: the message names the image and the registry's answer; the console shows it too. Correct the image on the server's Startup page, or give the nodes access to the registry; kubelet keeps trying. `ShimNotAttached`: `kubectl describe pod gs-<uuid>-0` for the `probe-entrypoint` init container (unknown egg image layout); `kubectl logs gs-<uuid>-0` with no `connected to agent` line from the shim means it cannot reach `gs-<uuid>-agent:8082` (NetworkPolicy/DNS) or the handshake fails (TLS or the shim token; the agent logs `rejected shim connection`); the shim logs at Info and does not log the failed dials themselves |
 | `AgentRelocating=True` for a long time | `WaitingForWork`: the agent has in-flight work (the message lists it: a transfer, a backup, an install, SFTP activity in the last minute) and moves once it ends. `Relocating`: the new agent pod is `Pending` on the game pod's node; `kubectl describe pod gs-<uuid>-agent-0` shows why (no room even after preemption, or at all with `agentPriorityClass.preemptionPolicy: Never`; a taint) |
 | Install stuck in `InstallPrepared=False` | the agent must reach the gateway's remote API; `prepareTimeoutSeconds` fails it eventually |
 | Install Job never gets a pod | `kubectl describe job`: admission policy or SCC rejection message |

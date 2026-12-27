@@ -6,6 +6,139 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+* An optional Panel plugin, attached to each release (docs/panel.md, section 9). It only displays. Users read on the console page why their server does not start or cannot be reached, and on the Backups page that local backups can disappear. Admins see the servers with a problem above the server list, the details of a server on its Kubernetes tab, and on a node's page what will fail because of the setup and which servers the Panel no longer lists on it.
+* The plugin's *Topology* tab on a node's page: an interactive 3D view of which Kubernetes node each server and its agent run on, refreshed every 10 seconds, from the gateway's new `GET /api/pelican-k8s/v1/topology`.
+* The gateway answers `GET /api/pelican-k8s/v1/info`, `/servers` and `/servers/{uuid}` for the plugin; `gateway.nodePortRange` tells it about a changed `--service-node-port-range`.
+
+### Changed
+* A game server image that cannot be pulled shows as `GamePodReady=False` with reason `ImagePullFailed` and as a console line, both with the image and the registry's answer. It used to read `Starting`.
+
+## [2.8.0] - 2026-12-25
+
+### Upgrade notes
+* Pelican Panel `v1.0.1` downloads eggs from a URL and delivers webhooks only when the host resolves to public addresses. If yours are inside the cluster or on the local network, list the hosts in `APP_EGG_ALLOWED_HOSTS` and `APP_WEBHOOK_ALLOWED_HOSTS` through the `pelican-panel` chart's `panel.extraEnv` (docs/panel.md).
+
+### Changed
+* The `pelican-panel` chart deploys Pelican Panel `v1.0.1` (chart `0.1.9`); docs/wings-panel-contract.md is re-verified against it.
+
+### What's Changed
+* build(deps): bump softprops/action-gh-release from 3.0.6 to 3.1.0 by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/237
+* build(deps): bump golangci/golangci-lint-action from 9.3.0 to 10.0.0 by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/236
+* Bump the Panel chart to v1.0.1 and re-verify the contract by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/240
+
+## [2.7.5] - 2026-12-21
+
+### What's Changed
+* build(deps): bump SonarSource/sonarqube-scan-action from 8.5.1 to 9.0.0 by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/234
+* build(deps): bump the kubernetes group with 4 updates by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/233
+
+## [2.7.4] - 2026-12-18
+
+### What's Changed
+* build(deps): bump the codeql-action group with 3 updates by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/228
+* Allow scheduling slack in TestAuthenticationEndsWithTheHandshake by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/231
+* build(deps): bump golang.org/x/crypto from 0.61.0 to 0.62.0 in the golang-x group by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/232
+
+## [2.7.3] - 2026-12-17
+
+### Fixed
+* The game process gets `TERM=xterm` unless the image or the egg sets `TERM`, as a Docker container with a TTY does under Wings. Start scripts that look for a terminal, such as itzg/minecraft-server's, printed `tput: No value for $TERM and no -T specified` to the console on every start. Egg install scripts get the same default, as in Wings' installer container.
+
+### What's Changed
+* build(deps): bump softprops/action-gh-release from 3.0.5 to 3.0.6 by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/224
+* Give egg install scripts TERM=xterm too by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/227
+
+## [2.7.2] - 2026-12-16
+
+### Security
+- A client without credentials could hold connections to the gateway's Panel API and remote API, and to the agent, open indefinitely by sending a request body slowly or never reading the response, and so exhaust the process's file descriptors. A request now has 30 s to send its body and read the response until it authenticates, as in Wings (GHSA-35pp-hxhw-x895); authenticated uploads, downloads, transfers, long Panel calls and websockets are not limited. Idle keep-alive connections close after 2 minutes on every listener; the Panel API kept them for 2 hours, and the remote API and the agent indefinitely.
+- A client without credentials could exhaust the gateway's file descriptors through the SFTP port, taking down SFTP, the Panel API, consoles and agent calls on the node: the relay put no deadline on the SSH handshake and no limit on connections in it. The handshake, login included, now has 2 minutes, at most 128 connections may be in it at once and at most 16 from one client IP (`gateway.sftp.maxPendingConnections`, `gateway.sftp.maxPendingConnectionsPerIP`), as in Wings (GHSA-959f-x3mf-g956). A failing accept, as when the process is out of file descriptors, backs off instead of pinning a CPU core.
+
+### Added
+* Class `imageResolution.serverDirMounts` mounts the server directory at extra paths in the game container, for images matching a glob that keep their files outside `/home/container`, such as `itzg/minecraft-server` with `/data`. Their files now land in the server directory instead of an anonymous volume that the file manager, SFTP and backups never saw and that disappeared with the game pod.
+
+### What's Changed
+* Mount the server directory at extra paths for images like itzg/minecraft-server by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/221
+* Bound unauthenticated HTTP and SFTP connections to the gateway and agent by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/223
+
+## [2.7.1] - 2026-12-14
+
+### What's Changed
+* Clear the SonarQube issues that dropped Security to B by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/214
+* build(deps): bump the kubernetes group with 4 updates by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/217
+* build(deps): bump the codeql-action group with 3 updates by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/216
+* build(deps): bump golang.org/x/crypto from 0.60.0 to 0.61.0 in the golang-x group across 1 directory by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/218
+
+## [2.7.0] - 2026-12-12
+
+### Changed
+* pelican-k8s is built on Pelican Wings `v1.0.0`, and the `pelican-panel` chart deploys Pelican Panel `v1.0.0` (chart `0.1.8`); docs/wings-panel-contract.md is re-verified against both. Wings `v1.0.0` refuses renames that would move a denylisted file in or out of a protected path, and SFTP directory deletes keep denylisted files, as the HTTP API already did.
+
+### Fixed
+* Wings `v1.0.0` refuses a token whose `nbf` is ahead of its clock. The gateway dated the `nbf` of the backup-download tokens it issues itself (restores from another server's local backup) at the second it signed them, so an agent on a node whose clock was behind the gateway's could refuse them; they now carry an `nbf` five minutes back, as the Panel's tokens do. The gateway also checks `nbf` itself, so a not yet valid token is refused before an incoming transfer creates a server for it.
+
+### Changed
+* The `pelican-panel` chart deploys Pelican Panel `v1.0.0-rc.5` (chart `0.1.7`); docs/wings-panel-contract.md is re-verified against it.
+
+### Fixed
+* The gateway's `GET /api/servers` polls the agents at most 16 at a time and answers within 3 s, taking the state of servers whose agent has not answered from their GameServers. Panel `v1.0.0-rc.5` renders its server lists from this call with a 5 s limit and marks the whole node unreachable when it is late, which polling one agent after another could cause with a few slow agents.
+
+### What's Changed
+* build(deps): bump golang.org/x/crypto from 0.59.0 to 0.60.0 in the golang-x group by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/206
+* Bump the Panel chart to v1.0.0-rc.5, bound GET /api/servers agent polls by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/209
+* build(deps): bump golang.org/x/sys from 0.50.0 to 0.51.0 in the golang-x group by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/208
+* Bump Wings and the Panel chart to v1.0.0 and re-verify the contract by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/212
+* build: Go 1.27.5 and golang.org/x/net v0.64.0 for new advisories by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/213
+
+## [2.6.0] - 2026-12-08
+
+### What's Changed
+* Run game servers under a sandboxed runtime (gVisor) by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/202
+
+## [2.6.0-beta1] - 2026-12-07
+
+### Upgrade notes
+* Game pods are recreated once each server's process is offline: the readiness probe and the shim's flags change. A GameServerClass managed outside the chart must use this release's shim image (`spec.images.shim`), since an older shim refuses the new `--ready-addr` flag.
+* `kubectl exec` into game pods is denied by default (`admissionPolicies.denyGameExec`); use `kubectl debug --target=game` (docs/operations.md).
+
+### Added
+* `runtimeClassName` on `GameServerClass` (chart `defaultClass.spec.runtimeClassName`), applied to game pods, agent pods and install Jobs, for a sandboxed runtime such as gVisor.
+* `agentRuntimeClassName` on `GameServerClass` puts agent pods on another RuntimeClass, or the node's default runtime, than `runtimeClassName`.
+* The GameServer condition `RuntimeClassReady` and the event `RuntimeClassNotFound` report a RuntimeClass the class names that does not exist.
+* The admission policy `pelican-game-no-exec` (`admissionPolicies.denyGameExec`, on by default) denies `kubectl exec` into game pods, whose processes would carry the shim token where the game process can read it. Use `kubectl debug --target=game` instead (docs/operations.md).
+
+### Fixed
+* Under gVisor, whose containers have no cgroup hierarchy, the shim takes memory, CPU and disk usage from the container's processes in `/proc` instead of reporting nothing, so the Panel shows real figures.
+* An in-place resize the kubelet fails to apply now gives the server a new game pod once its process is offline, instead of waiting for an unrelated recreate (`ResizePending` reason `ResizeError`).
+* Game pods start under gVisor: the shim is copied readable (mode 0555) and the game container's readiness probe dials the shim on port 8083 (or the next port no allocation uses) instead of executing `shim ready`, so no process but the non-dumpable shim carries the shim token. The game pod template changes, so every server gets a new game pod once its process is offline after the upgrade.
+
+### What's Changed
+* Run game servers under a sandboxed runtime (gVisor) by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/202
+
+## [2.5.0] - 2026-12-05
+
+### What's Changed
+* build(deps): bump the kubernetes group with 4 updates by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/193
+* build(deps): bump softprops/action-gh-release from 3.0.4 to 3.0.5 by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/196
+* Bump Wings to v1.0.0-rc.4 and re-verify the contract by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/197
+* ci: trigger the release PR's label refresh with pull_request by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/198
+
+## [2.4.2] - 2026-11-27
+
+### What's Changed
+* ci: pin the Scorecard action back to v2.5.0 by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/188
+* build(deps): bump SonarSource/sonarqube-scan-action from 8.5.0 to 8.5.1 by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/190
+* build(deps): bump github.com/pkg/sftp from 1.13.12 to 1.13.13 by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/191
+* build(deps): bump the codeql-action group with 3 updates by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/192
+
+## [2.4.1] - 2026-11-23
+
+### What's Changed
+* Require upstream Wings and drop the Claiyc/wings fork by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/183
+* build(deps): bump ossf/scorecard-action from 2.5.0 to 2.6.0 by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/187
+* build(deps): bump the codeql-action group with 3 updates by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/186
+
 ## [2.4.0] - 2026-11-20
 
 ### What's Changed
@@ -333,7 +466,19 @@ with the Paper and Vanilla Minecraft eggs.
 - Local (`wings` adapter) backups live on the pod's scratch volume and do not survive pod recreation; use the S3 adapter.
 - Wings is pinned to a fork branch carrying four opt-in hooks until they are merged upstream.
 
-[Unreleased]: https://github.com/Claiyc/pelican-k8s/compare/v2.4.0...HEAD
+[Unreleased]: https://github.com/Claiyc/pelican-k8s/compare/v2.8.0...HEAD
+[2.8.0]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.5...v2.8.0
+[2.7.5]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.4...v2.7.5
+[2.7.4]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.3...v2.7.4
+[2.7.3]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.2...v2.7.3
+[2.7.2]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.1...v2.7.2
+[2.7.1]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.0...v2.7.1
+[2.7.0]: https://github.com/Claiyc/pelican-k8s/compare/v2.6.0...v2.7.0
+[2.6.0]: https://github.com/Claiyc/pelican-k8s/compare/v2.5.0...v2.6.0
+[2.6.0-beta1]: https://github.com/Claiyc/pelican-k8s/compare/v2.5.0...v2.6.0-beta1
+[2.5.0]: https://github.com/Claiyc/pelican-k8s/compare/v2.4.2...v2.5.0
+[2.4.2]: https://github.com/Claiyc/pelican-k8s/compare/v2.4.1...v2.4.2
+[2.4.1]: https://github.com/Claiyc/pelican-k8s/compare/v2.4.0...v2.4.1
 [2.4.0]: https://github.com/Claiyc/pelican-k8s/compare/v2.3.1...v2.4.0
 [2.3.1]: https://github.com/Claiyc/pelican-k8s/compare/v2.3.0...v2.3.1
 [2.3.0]: https://github.com/Claiyc/pelican-k8s/compare/v2.2.4...v2.3.0

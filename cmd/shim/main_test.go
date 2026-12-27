@@ -146,3 +146,13 @@ func copyFile(t *testing.T, from, to string) {
 		t.Fatal(err)
 	}
 }
+
+func TestRunOptions(t *testing.T) {
+	o, noStats := runOptions([]string{"--agent", "gs-x-agent:8082", "--ready-addr", ":8085", "--ready-file", "", "--no-stats", "--", "/game", "-x"})
+	if o.Agent != "gs-x-agent:8082" || o.ReadyAddr != ":8085" || o.ReadyFile != "" || !noStats || strings.Join(o.Argv, " ") != "/game -x" {
+		t.Fatalf("options %+v, noStats %v", o, noStats)
+	}
+	if o, noStats := runOptions(nil); o.ReadyAddr != "" || o.ReadyFile != "/pelican/run/ready" || o.GracePeriod != 660*time.Second || noStats {
+		t.Fatalf("defaults %+v, noStats %v", o, noStats)
+	}
+}

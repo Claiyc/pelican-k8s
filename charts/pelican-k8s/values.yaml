@@ -54,6 +54,9 @@ gateway:
   # class's exposure.externalIPs, then the MetalLB pool addresses with
   # metallb.discoverPools, then node addresses).
   externalIPs: []
+  # The API server's --service-node-port-range, which it does not publish. The
+  # Panel plugin uses it to warn about allocation ports; it blocks nothing.
+  nodePortRange: "30000-32767"
   # Offer MetalLB's pool addresses to the Panel's allocation form, so an
   # allocation cannot land on an address MetalLB will never announce. Needs the
   # RBAC below; without MetalLB installed it degrades to externalIPs/nodes.
@@ -78,6 +81,11 @@ gateway:
   sftp:
     keyOnly: false
     hostKeySecret: pelican-gateway-sftp-hostkey
+    # Connections still in the SSH handshake (login included), in total and
+    # per client IP; more are closed at once. Raise the per-IP limit when a
+    # proxy in front hides the client addresses.
+    maxPendingConnections: 128
+    maxPendingConnectionsPerIP: 16
     service:
       type: NodePort         # NodePort | LoadBalancer | ClusterIP
       port: 2022
@@ -275,6 +283,10 @@ defaultClass:
         "ghcr.io/pelican-eggs/yolks:*": ["/bin/bash", "/entrypoint.sh"]
         "ghcr.io/pelican-eggs/steamcmd:*": ["/bin/bash", "/entrypoint.sh"]
         "ghcr.io/pelican-eggs/games:*": ["/bin/bash", "/entrypoint.sh"]
+      # Image glob → extra paths where the game container also mounts the
+      # server directory, for images that keep their files outside
+      # /home/container, e.g. "docker.io/itzg/minecraft-server:*": ["/data"].
+      serverDirMounts: {}
     terminationGracePeriodSeconds: 660
     suspendScalesToZero: false
     scheduling:
@@ -283,6 +295,13 @@ defaultClass:
       preferAgentNode: true
     nodeSelector: {}
     tolerations: []
+    # RuntimeClass of agent pods, game pods and install Jobs, for example
+    # gvisor. Empty uses the node's default runtime.
+    runtimeClassName: ""
+    # RuntimeClass of agent pods instead of runtimeClassName: "" puts them on
+    # the node's default runtime, a name on that RuntimeClass. Unset (the
+    # default) follows runtimeClassName.
+    # agentRuntimeClassName: ""
     priorityClassName: ""
 
 # More GameServerClasses, keyed by name, each the default class with some fields
@@ -302,6 +321,10 @@ extraClasses: {}
 # volume allow-list of install Jobs (ValidatingAdmissionPolicy, Kubernetes >= 1.30).
 admissionPolicies:
   enabled: true
+  # Deny kubectl exec into game pods: the exec'd process would carry the shim
+  # token where the game process can read it. kubectl debug --target=game is
+  # the way in (docs/operations.md).
+  denyGameExec: true
 
 # NetworkPolicies: default deny and install-Job egress in the servers namespace,
 # plus the gateway's ingress policy.

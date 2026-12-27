@@ -35,6 +35,7 @@ import (
 	"github.com/Claiyc/pelican-k8s/internal/gateway/sftprelay"
 	"github.com/Claiyc/pelican-k8s/internal/gateway/store"
 	"github.com/Claiyc/pelican-k8s/internal/gateway/wsproxy"
+	"github.com/Claiyc/pelican-k8s/internal/httpserver"
 	"github.com/Claiyc/pelican-k8s/internal/pki"
 	"github.com/Claiyc/pelican-k8s/internal/version"
 )
@@ -109,7 +110,7 @@ func New(ctx context.Context, cfg *config.Config, rc *rest.Config, logger *slog.
 	}
 	g.PanelAPI.WS = &wsproxy.Proxy{Cfg: cfg, Store: st, Agents: res, Sync: sync, Log: logger.With("component", "wsproxy"), OriginForAgent: cfg.RemoteURL}
 	g.Remote = &remoteapi.Handler{Store: st, Panel: p, Sync: sync, Agents: res, Sftp: sessions, Log: logger.With("component", "remoteapi"), BackupDownload: g.PanelAPI.BackupDownload()}
-	g.Relay = &sftprelay.Relay{Listen: cfg.ListenSFTP, Panel: p, Store: st, Agents: res, Sessions: sessions, KeyOnly: cfg.SFTPKeyOnly, Log: logger.With("component", "sftp")}
+	g.Relay = &sftprelay.Relay{Listen: cfg.ListenSFTP, Panel: p, Store: st, Agents: res, Sessions: sessions, KeyOnly: cfg.SFTPKeyOnly, MaxPending: cfg.SFTPMaxPending, MaxPendingPerIP: cfg.SFTPMaxPendingPerIP, Log: logger.With("component", "sftp")}
 	return g, nil
 }
 
@@ -130,8 +131,8 @@ func (g *Gateway) Run(ctx context.Context) error {
 	}
 	g.Relay.HostKey = hostKey
 
-	panelSrv := &http.Server{Addr: g.Cfg.ListenPanel, Handler: g.PanelAPI.Routes(), ReadHeaderTimeout: 30 * time.Second, IdleTimeout: 2 * time.Hour}
-	remoteSrv := &http.Server{Addr: g.Cfg.ListenRemote, Handler: g.Remote.Routes(), ReadHeaderTimeout: 30 * time.Second}
+	panelSrv := httpserver.New(g.Cfg.ListenPanel, g.PanelAPI.Routes())
+	remoteSrv := httpserver.New(g.Cfg.ListenRemote, g.Remote.Routes())
 	go func() {
 		g.Log.Info("panel api listening", "addr", g.Cfg.ListenPanel)
 		if err := panelSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
