@@ -14,9 +14,6 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 * A game server image that cannot be pulled shows as `GamePodReady=False` with reason `ImagePullFailed` and as a console line, both with the image and the registry's answer. It used to read `Starting`.
 
-### Fixed
-* A server created without running its egg's install script (*Run Install Script?* off) finishes installing. It stayed in the phase `Installing`, and with a shared LoadBalancer address it never started.
-
 ## [2.8.0] - 2026-12-25
 
 ### Upgrade notes
