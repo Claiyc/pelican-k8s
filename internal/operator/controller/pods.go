@@ -222,13 +222,8 @@ func (r *GameServerReconciler) agentWork(s *scope) []string {
 // relocate moves the agent pod to the game pod's node and replaces pending
 // pods whose placement no longer applies (ARCHITECTURE.md 7.7).
 func (r *GameServerReconciler) relocate(s *scope) error {
-	game := s.pod
-	if game != nil && game.DeletionTimestamp.IsZero() && game.Spec.NodeName == "" && requiresAgentNode(game) && s.in.GameAffinity != render.GameAffinityRequired {
-		r.event(s, corev1.EventTypeNormal, "Replace", "replacing pending game pod %s: it no longer has to join its agent pod", game.Name)
-		if err := r.deletePod(s, game); err != nil {
-			return err
-		}
-		s.pod = nil
+	if err := r.replaceStaleAgentRequirement(s); err != nil {
+		return err
 	}
 	if err := r.replaceStaleSharedIPPin(s); err != nil {
 		return err
@@ -247,19 +242,7 @@ func (r *GameServerReconciler) relocate(s *scope) error {
 		return nil
 	}
 	if agent.Spec.NodeName == "" {
-		// A pending agent pod holds no work; one bound to the wrong node, or
-		// to none while it should follow the game pod, is replaced.
-		if pinnedNode(agent) != node {
-			r.event(s, corev1.EventTypeNormal, "Replace", "replacing pending agent pod %s: its node affinity is out of date", agent.Name)
-			if err := r.deletePod(s, agent); err != nil {
-				return err
-			}
-			s.agentPod, s.agent = nil, nil
-		}
-		if node == "" {
-			r.setCondition(s, v1alpha1.ConditionAgentRelocating, metav1.ConditionFalse, "NoGamePod", "")
-		}
-		return nil
+		return r.replaceStaleAgentPin(s, node)
 	}
 	switch {
 	case node == "":
@@ -278,6 +261,40 @@ func (r *GameServerReconciler) relocate(s *scope) error {
 			return err
 		}
 		s.agentPod, s.agent = nil, nil
+	}
+	return nil
+}
+
+// replaceStaleAgentRequirement replaces a pending game pod that requires its
+// agent's node although it no longer has to join the agent pod.
+func (r *GameServerReconciler) replaceStaleAgentRequirement(s *scope) error {
+	game := s.pod
+	if game == nil || !game.DeletionTimestamp.IsZero() || game.Spec.NodeName != "" ||
+		!requiresAgentNode(game) || s.in.GameAffinity == render.GameAffinityRequired {
+		return nil
+	}
+	r.event(s, corev1.EventTypeNormal, "Replace", "replacing pending game pod %s: it no longer has to join its agent pod", game.Name)
+	if err := r.deletePod(s, game); err != nil {
+		return err
+	}
+	s.pod = nil
+	return nil
+}
+
+// replaceStaleAgentPin replaces a pending agent pod that is bound to another
+// node than the game pod's, or to none while it should follow the game pod. A
+// pending agent pod holds no work.
+func (r *GameServerReconciler) replaceStaleAgentPin(s *scope, node string) error {
+	agent := s.agentPod
+	if pinnedNode(agent) != node {
+		r.event(s, corev1.EventTypeNormal, "Replace", "replacing pending agent pod %s: its node affinity is out of date", agent.Name)
+		if err := r.deletePod(s, agent); err != nil {
+			return err
+		}
+		s.agentPod, s.agent = nil, nil
+	}
+	if node == "" {
+		r.setCondition(s, v1alpha1.ConditionAgentRelocating, metav1.ConditionFalse, "NoGamePod", "")
 	}
 	return nil
 }
@@ -576,16 +593,8 @@ func (r *GameServerReconciler) reconcileGamePod(s *scope, lost, resizeRecreate *
 		r.setCondition(s, v1alpha1.ConditionGamePodReady, metav1.ConditionFalse, v1alpha1.ReasonStarting, "game container is not running yet")
 		s.requeue = requeueFast
 	default:
-		shim, err := s.agent.Shim(s.ctx)
-		if err != nil {
-			return fmt.Errorf("shim status: %w", err)
-		}
-		s.shim = shim
-		if shim.Attached && shim.PodUID == string(pod.UID) {
-			r.setCondition(s, v1alpha1.ConditionGamePodReady, metav1.ConditionTrue, "Ready", "")
-		} else {
-			r.setCondition(s, v1alpha1.ConditionGamePodReady, metav1.ConditionFalse, v1alpha1.ReasonShimNotAttached, "waiting for the shim to connect to the agent")
-			s.requeue = requeueFast
+		if err := r.checkShim(s, pod); err != nil {
+			return err
 		}
 	}
 	if s.agent == nil {
@@ -593,6 +602,23 @@ func (r *GameServerReconciler) reconcileGamePod(s *scope, lost, resizeRecreate *
 	}
 	r.announceStart(s)
 	return r.relayTermination(s, pod)
+}
+
+// checkShim asks the agent for the shim of the running game container and sets
+// GamePodReady once it is attached.
+func (r *GameServerReconciler) checkShim(s *scope, pod *corev1.Pod) error {
+	shim, err := s.agent.Shim(s.ctx)
+	if err != nil {
+		return fmt.Errorf("shim status: %w", err)
+	}
+	s.shim = shim
+	if shim.Attached && shim.PodUID == string(pod.UID) {
+		r.setCondition(s, v1alpha1.ConditionGamePodReady, metav1.ConditionTrue, "Ready", "")
+		return nil
+	}
+	r.setCondition(s, v1alpha1.ConditionGamePodReady, metav1.ConditionFalse, v1alpha1.ReasonShimNotAttached, "waiting for the shim to connect to the agent")
+	s.requeue = requeueFast
+	return nil
 }
 
 // announceStart tells the console what a start is waiting for while the game

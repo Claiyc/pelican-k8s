@@ -12,6 +12,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/Claiyc/pelican-k8s/api/v1alpha1"
@@ -614,65 +615,75 @@ func TestSharedIPMajorityStays(t *testing.T) {
 	}
 }
 
+// matchesOwnTerms reports whether a pod matches all its required pod affinity
+// terms, which the scheduler asks of the first pod of a group.
+func matchesOwnTerms(pod *corev1.Pod) bool {
+	for _, term := range pod.Spec.Affinity.PodAffinity.RequiredDuringSchedulingIgnoredDuringExecution {
+		if !labels.SelectorFromSet(term.LabelSelector.MatchLabels).Matches(labels.Set(pod.Labels)) {
+			return false
+		}
+	}
+	return true
+}
+
+// pendingBesideBusyAgent starts the first server on a shared address while its
+// agent on node-a has work, and returns with the game pod Pending.
+func pendingBesideBusyAgent(t *testing.T) *harness {
+	t.Helper()
+	h := newHarness(t, runningGS(), metalLBClass())
+	h.readyNodes("node-a", "node-b")
+	h.reconcile(2)
+	h.bind(h.createAgentPod(true), "node-a")
+	h.agent.busy = []string{"backup"}
+	h.reconcile(1)
+	game := h.createGamePod()
+	if got := pinnedNode(game); got != "node-a" {
+		t.Fatalf("game pod pinned to %q, want the agent's node", got)
+	}
+	if !matchesOwnTerms(game) {
+		t.Fatalf("the game pod does not match its own terms: %+v", game.Spec.Affinity.PodAffinity)
+	}
+	h.unschedulable(game)
+	h.reconcile(2)
+	if p := h.pod(); p == nil || p.UID != game.UID {
+		t.Fatal("the pending game pod waits while the agent is busy")
+	}
+	return h
+}
+
+// replacedGamePod expects the pending game pod to go and returns the next one.
+func (h *harness) replacedGamePod() *corev1.Pod {
+	h.t.Helper()
+	h.reconcile(1)
+	if h.pod() != nil {
+		h.t.Fatal("the pending game pod is replaced")
+	}
+	h.reconcile(1)
+	return h.createGamePod()
+}
+
 // The first server on an address whose agent is busy: a required term toward
 // the agent beside the shared-IP term would keep its game pod Pending, because
 // the scheduler makes its exception for the first pod of a group only when the
 // pod matches all its required terms. It is pinned to the agent's node instead,
 // until the work ends or other servers are on the address.
 func TestSharedIPFirstPodJoinsItsBusyAgent(t *testing.T) {
-	start := func(t *testing.T) (*harness, *corev1.Pod) {
-		t.Helper()
-		h := newHarness(t, runningGS(), metalLBClass())
-		h.readyNodes("node-a", "node-b")
-		h.reconcile(2)
-		h.bind(h.createAgentPod(true), "node-a")
-		h.agent.busy = []string{"backup"}
-		h.reconcile(1)
-		game := h.createGamePod()
-		if got := pinnedNode(game); got != "node-a" {
-			t.Fatalf("game pod pinned to %q, want the agent's node", got)
-		}
-		for _, term := range game.Spec.Affinity.PodAffinity.RequiredDuringSchedulingIgnoredDuringExecution {
-			for k, v := range term.LabelSelector.MatchLabels {
-				if game.Labels[k] != v {
-					t.Fatalf("the game pod does not match its own term %v", term.LabelSelector.MatchLabels)
-				}
-			}
-		}
-		h.unschedulable(game)
-		h.reconcile(2)
-		if p := h.pod(); p == nil || p.UID != game.UID {
-			t.Fatal("the pending game pod waits while the agent is busy")
-		}
-		return h, game
+	h := pendingBesideBusyAgent(t)
+	h.agent.mu.Lock()
+	h.agent.busy = nil
+	h.agent.mu.Unlock()
+	if got := pinnedNode(h.replacedGamePod()); got != "" {
+		t.Fatalf("after the work, pinned to %q", got)
 	}
-	t.Run("the work ends", func(t *testing.T) {
-		h, _ := start(t)
-		h.agent.mu.Lock()
-		h.agent.busy = nil
-		h.agent.mu.Unlock()
-		h.reconcile(1)
-		if h.pod() != nil {
-			t.Fatal("the pending game pod is replaced")
-		}
-		h.reconcile(1)
-		if got := pinnedNode(h.createGamePod()); got != "" {
-			t.Fatalf("replacement pinned to %q", got)
-		}
-	})
-	t.Run("another server starts on the address", func(t *testing.T) {
-		h, _ := start(t)
-		h.peerGamePod("peer-1", "node-b")
-		h.reconcile(1)
-		if h.pod() != nil {
-			t.Fatal("the pending game pod is replaced")
-		}
-		h.reconcile(1)
-		game := h.createGamePod()
-		if got := pinnedNode(game); got != "node-b" || !requiresAgentNode(game) {
-			t.Fatalf("replacement pinned to %q, requires its agent's node: %v", got, requiresAgentNode(game))
-		}
-	})
+}
+
+func TestSharedIPFirstPodFollowsAnotherServer(t *testing.T) {
+	h := pendingBesideBusyAgent(t)
+	h.peerGamePod("peer-1", "node-b")
+	game := h.replacedGamePod()
+	if got := pinnedNode(game); got != "node-b" || !requiresAgentNode(game) {
+		t.Fatalf("pinned to %q, requires its agent's node: %v", got, requiresAgentNode(game))
+	}
 }
 
 // A pending game pod pinned to a node the others left is replaced, so the new
