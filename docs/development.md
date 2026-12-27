@@ -114,8 +114,9 @@ The [Pelican Hub](https://pelican.dev/plugins) is the marketplace behind Admin â
 the Panel. It builds a plugin from a commit of a GitHub branch with `plugin.json` at its root. Each
 release that is not a pre-release pushes the packaged plugin to the branch `pelican-hub`, with the Hub's
 update feed as `update_url`; the zip on the GitHub release keeps the feed on GitHub. A release that
-changes nothing in the plugin adds no commit, so every commit there is a version to submit. The branch is
-generated: change `panel-plugin/`, not the branch, and never rewrite it, since the Hub refers to its commits.
+changes nothing in the plugin, or is older than the version on the branch, adds no commit, so the newest
+commit is always the version to submit. The branch is generated: change `panel-plugin/`, not the branch,
+and never rewrite it, since the Hub refers to its commits.
 
 The Hub's listing uses the repository `https://github.com/Claiyc/pelican-k8s`, the branch `pelican-hub`
 and the slug `pelican-k8s`, which has to equal the plugin's id. Its text is

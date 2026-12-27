@@ -138,6 +138,18 @@ jobs:
         env:
           VERSION: ${{ needs.plan.outputs.version }}
         run: hack/package-panel-plugin.sh "$VERSION" dist
+      # The Pelican Hub builds the plugin from this branch. A version reaches it
+      # only once the maintainer submits it there (docs/development.md). Before
+      # the tag exists, so that running a failed release again gets here.
+      - name: Publish the Panel plugin for the Pelican Hub
+        if: ${{ !contains(needs.plan.outputs.version, '-') }}
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: hack/publish-panel-plugin.sh "dist/pelican-k8s-panel-plugin-$VERSION.zip"
       - name: Release notes from CHANGELOG
         env:
           VERSION: ${{ needs.plan.outputs.version }}
@@ -175,17 +187,6 @@ jobs:
             dist/*.tgz
             dist/pelican-k8s-panel-plugin-*
             dist/panel-plugin-update.json
-      # The Pelican Hub builds the plugin from this branch. A version reaches it
-      # only once the maintainer submits it there (docs/development.md).
-      - name: Publish the Panel plugin for the Pelican Hub
-        if: ${{ !contains(needs.plan.outputs.version, '-') }}
-        env:
-          VERSION: ${{ needs.plan.outputs.version }}
-          GIT_AUTHOR_NAME: github-actions[bot]
-          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
-          GIT_COMMITTER_NAME: github-actions[bot]
-          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
-        run: hack/publish-panel-plugin.sh "dist/pelican-k8s-panel-plugin-$VERSION.zip"
       # The push that merged the pre-release found it untagged and prepared
       # nothing. Now that it is tagged, open the release PR for X.Y.Z, which
       # follows a pre-release even with nothing new merged. A run started by

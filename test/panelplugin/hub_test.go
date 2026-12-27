@@ -121,6 +121,13 @@ func (r release) run(name string, args ...string) string {
 // publish runs the script on a zip like the one of hack/package-panel-plugin.sh.
 func (r release) publish(version, source string) {
 	r.t.Helper()
+	if out, err := r.tryPublish(version, source); err != nil {
+		r.t.Fatalf("publishing %s: %v\n%s", version, err, out)
+	}
+}
+
+func (r release) tryPublish(version, source string) (string, error) {
+	r.t.Helper()
 	path := filepath.Join(r.dir, version+".zip")
 	file, err := os.Create(path)
 	if err != nil {
@@ -149,7 +156,10 @@ func (r release) publish(version, source string) {
 		r.t.Fatal(err)
 	}
 	// A file:// address makes git honour the script's --depth.
-	r.run("bash", "hack/"+filepath.Base(script), path, "file://"+filepath.Join(r.dir, "remote.git"))
+	cmd := exec.Command("bash", "hack/"+filepath.Base(script), path, "file://"+filepath.Join(r.dir, "remote.git"))
+	cmd.Dir = r.checkout
+	out, err := cmd.CombinedOutput()
+	return string(out), err
 }
 
 func (r release) remote(args ...string) string {
@@ -188,5 +198,32 @@ func TestPublishKeepsOneCommitPerChangedVersion(t *testing.T) {
 	}
 	if status := r.run("git", "status", "--porcelain"); status != "" {
 		t.Errorf("the script left changes in the checkout:\n%s", status)
+	}
+}
+
+func TestPublishSkipsAnOlderVersion(t *testing.T) {
+	r := newRelease(t)
+	r.publish("1.10.0", "<?php // new")
+	newest := r.remote("rev-parse", "pelican-hub")
+
+	r.publish("1.9.1", "<?php // fix for an older line")
+	if got := r.remote("rev-parse", "pelican-hub"); got != newest {
+		t.Errorf("1.9.1 was published on top of 1.10.0 as %s", got)
+	}
+}
+
+func TestPublishStopsWhenAFileCannotBeAdded(t *testing.T) {
+	r := newRelease(t)
+	r.publish("1.0.0", "<?php // one")
+	first := r.remote("rev-parse", "pelican-hub")
+
+	r.write(filepath.Join(r.checkout, ".git", "info", "attributes"), "*.php filter=fail\n")
+	r.run("git", "config", "filter.fail.clean", "false")
+	r.run("git", "config", "filter.fail.required", "true")
+	if out, err := r.tryPublish("1.1.0", "<?php // two"); err == nil {
+		t.Errorf("publishing succeeded although git add failed:\n%s", out)
+	}
+	if got := r.remote("rev-parse", "pelican-hub"); got != first {
+		t.Errorf("the branch moved to %s although git add failed", got)
 	}
 }

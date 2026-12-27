@@ -11,10 +11,14 @@
 #
 # A release in which only the plugin's version changed adds no commit: every
 # version is reviewed by the Hub's team, and there would be nothing to review.
-# The branch is never rewritten, because the Hub refers to its commits.
+# Nor does a version older than the one on the branch, such as a fix for an
+# older release line. The branch is never rewritten, because the Hub refers to
+# its commits.
 #
 # Needs git, jq and unzip, and a checkout that may push to REMOTE.
 set -euo pipefail
+# Without it, bash drops -e inside $(...), and tree would go on after a failed git add.
+shopt -s inherit_errexit
 
 ZIP=$(realpath "${1:?usage: $0 ZIP [REMOTE]}")
 REMOTE=${2:-origin}
@@ -55,8 +59,14 @@ case $rc in
     git fetch --quiet --no-tags --depth=1 "$REMOTE" "refs/heads/$BRANCH"
     PARENT=$(git rev-parse FETCH_HEAD)
     PUBLISHED=$(git show "$PARENT:plugin.json" | jq -er .version)
+    if [ "$(printf '%s\n' "$VERSION" "$PUBLISHED" | sort -V | tail -n 1)" != "$VERSION" ]; then
+      echo "The branch has $PUBLISHED, which is newer than $VERSION, nothing to publish"
+      exit 0
+    fi
+    PUBLISHED_TREE=$(git rev-parse "$PARENT^{tree}")
     set_field version "$PUBLISHED"
-    if [ "$(tree)" = "$(git rev-parse "$PARENT^{tree}")" ]; then
+    TREE=$(tree)
+    if [ "$TREE" = "$PUBLISHED_TREE" ]; then
       echo "The plugin has not changed since $PUBLISHED, nothing to publish"
       exit 0
     fi
@@ -67,7 +77,9 @@ case $rc in
   *) exit "$rc" ;;
 esac
 
-COMMIT=$(git commit-tree "$(tree)" "${PARENTS[@]}" \
-  -m "Panel plugin $VERSION" -m "Built from $(git rev-parse HEAD) by hack/publish-panel-plugin.sh.")
+TREE=$(tree)
+SOURCE=$(git rev-parse HEAD)
+COMMIT=$(git commit-tree "$TREE" "${PARENTS[@]}" \
+  -m "Panel plugin $VERSION" -m "Built from $SOURCE by hack/publish-panel-plugin.sh.")
 git push --quiet "$REMOTE" "$COMMIT:refs/heads/$BRANCH"
 echo "Published $VERSION as $COMMIT on $BRANCH"
