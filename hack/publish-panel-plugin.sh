@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Puts a packaged Panel plugin (hack/package-panel-plugin.sh) on the branch the
-# Pelican Hub builds the plugin from:
+# Puts a packaged Panel plugin (hack/package-panel-plugin.sh) into the
+# repository the Pelican Hub builds the plugin from:
 #
-#   hack/publish-panel-plugin.sh ZIP [REMOTE]     # REMOTE defaults to origin
+#   hack/publish-panel-plugin.sh ZIP REMOTE     # REMOTE is that repository's URL
 #
 # The Hub (https://pelican.dev/plugins) takes no zip. It builds a commit of a
-# GitHub branch that has plugin.json at its root, and accepts only its own
-# update feed. So the branch pelican-hub holds the content of the zip with that
+# GitHub repository that has plugin.json at its root, and accepts only its own
+# update feed. So the branch main there holds the content of the zip with that
 # feed as update_url, one commit for each version.
 #
 # A release in which only the plugin's version changed adds no commit: every
@@ -15,14 +15,14 @@
 # older release line. The branch is never rewritten, because the Hub refers to
 # its commits.
 #
-# Needs git, jq and unzip, and a checkout that may push to REMOTE.
+# Needs git, jq and unzip, and the right to push to REMOTE.
 set -euo pipefail
 # Without it, bash drops -e inside $(...), and tree would go on after a failed git add.
 shopt -s inherit_errexit
 
-ZIP=$(realpath "${1:?usage: $0 ZIP [REMOTE]}")
-REMOTE=${2:-origin}
-BRANCH=pelican-hub
+ZIP=$(realpath "${1:?usage: $0 ZIP REMOTE}")
+REMOTE=${2:?usage: $0 ZIP REMOTE}
+BRANCH=main
 cd "$(dirname "$0")/.."
 
 WORKDIR=$(mktemp -d)
@@ -58,7 +58,11 @@ case $rc in
   0)
     git fetch --quiet --no-tags --depth=1 "$REMOTE" "refs/heads/$BRANCH"
     PARENT=$(git rev-parse FETCH_HEAD)
-    PUBLISHED=$(git show "$PARENT:plugin.json" | jq -er .version)
+    # A new repository may have a README or a license, but no plugin yet.
+    PUBLISHED=0.0.0
+    if git cat-file -e "$PARENT:plugin.json" 2> /dev/null; then
+      PUBLISHED=$(git show "$PARENT:plugin.json" | jq -er .version)
+    fi
     if [ "$(printf '%s\n' "$VERSION" "$PUBLISHED" | sort -V | tail -n 1)" != "$VERSION" ]; then
       echo "The branch has $PUBLISHED, which is newer than $VERSION, nothing to publish"
       exit 0
@@ -80,6 +84,6 @@ esac
 TREE=$(tree)
 SOURCE=$(git rev-parse HEAD)
 COMMIT=$(git commit-tree "$TREE" "${PARENTS[@]}" \
-  -m "Panel plugin $VERSION" -m "Built from $SOURCE by hack/publish-panel-plugin.sh.")
+  -m "Panel plugin $VERSION" -m "Built from Claiyc/pelican-k8s@$SOURCE.")
 git push --quiet "$REMOTE" "$COMMIT:refs/heads/$BRANCH"
 echo "Published $VERSION as $COMMIT on $BRANCH"
