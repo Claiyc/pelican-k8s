@@ -55,6 +55,8 @@ type fakeAgent struct {
 	shimErr     error
 	// busy lists the agent's in-flight work.
 	busy []string
+	// onInstall runs while the agent handles an install request.
+	onInstall func()
 	// notices are the console lines the operator asked for.
 	notices []string
 }
@@ -83,6 +85,9 @@ func (f *fakeAgent) Power(ctx context.Context, uuid, action string) error {
 func (f *fakeAgent) Sync(ctx context.Context, uuid string) error { f.record("sync"); return nil }
 func (f *fakeAgent) Install(ctx context.Context, uuid string, reinstall bool) error {
 	f.record(fmt.Sprintf("install:%v", reinstall))
+	if f.onInstall != nil {
+		f.onInstall()
+	}
 	return f.err
 }
 func (f *fakeAgent) Delete(ctx context.Context, uuid string) error { f.record("delete"); return nil }
@@ -550,6 +555,39 @@ func TestInstallFlow(t *testing.T) {
 	}
 	if h.get(&job, names.InstallJob(uuid, 1)) && job.DeletionTimestamp.IsZero() {
 		t.Fatal("job should be deleted")
+	}
+	if !meta.IsStatusConditionTrue(h.gs().Status.Conditions, v1alpha1.ConditionInstalled) || h.gs().Status.Phase == v1alpha1.PhaseInstalling {
+		t.Fatalf("installed condition/phase %+v", h.gs().Status)
+	}
+}
+
+// With skip_egg_scripts the agent reports success without preparing, possibly
+// before it has answered the request: the install is finished without a Job,
+// and the report is not overwritten.
+func TestInstallSkippedScript(t *testing.T) {
+	gs := newGS()
+	gs.Spec.Install = v1alpha1.InstallSpec{Generation: 1, ScriptConfigMap: names.InstallConfigMap(uuid, 1), StartOnInstall: true}
+	h := newHarness(t, gs, newClass())
+	h.reconcile(2)
+	// As the gateway records the agent's report.
+	h.agent.onInstall = func() {
+		h.patchStatus(func(gs *v1alpha1.GameServer) {
+			gs.Status.Install.Result = v1alpha1.InstallSucceeded
+			gs.Status.Install.FinishedAt = &metav1.Time{Time: h.now}
+			gs.Status.Install.ReportedGeneration = 1
+		})
+	}
+	h.createPod(true)
+	h.reconcile(3)
+	st := h.gs().Status.Install
+	if st.Result != v1alpha1.InstallSucceeded || st.ObservedGeneration != 1 || st.FinishedAt == nil {
+		t.Fatalf("install not finished: %+v", st)
+	}
+	if got := strings.Join(h.agent.Calls(), ","); got != "install:false" {
+		t.Fatalf("calls %s", got)
+	}
+	if h.get(&batchv1.Job{}, names.InstallJob(uuid, 1)) {
+		t.Fatal("a skipped script needs no job")
 	}
 	if !meta.IsStatusConditionTrue(h.gs().Status.Conditions, v1alpha1.ConditionInstalled) || h.gs().Status.Phase == v1alpha1.PhaseInstalling {
 		t.Fatalf("installed condition/phase %+v", h.gs().Status)

@@ -1271,7 +1271,9 @@ generation (not a reinstall).
    `strict_exit_code`. The installer then tails `install/<gen>/output.log` into the console and polls
    the gateway every 5 s for the Job's outcome. **The operator creates no Job before `prepared`**, so the
    script never runs while the process is alive. Without `prepared` within
-   `install.prepareTimeoutSeconds`, the operator marks the install failed in the status.
+   `install.prepareTimeoutSeconds`, the operator marks the install failed in the status. With
+   `skip_egg_scripts` Wings reports success without running the installer: there is no `prepared` and no
+   Job, and the operator records the install as finished.
 4. **Operator runs the Job** (`internal/operator/render/job.go`):
    - required `podAffinity` to the agent pod (`kubernetes.io/hostname`), so the RWO volume attaches on
      any cluster size
