@@ -68,7 +68,7 @@ func (h *Handler) extensionInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	nodes := &corev1.NodeList{}
 	if err := h.Store.Client.List(ctx, nodes); err != nil {
-		h.extensionError(w, r, err)
+		h.extensionError(w, err)
 		return
 	}
 	info.Nodes.Total = len(nodes.Items)
@@ -86,7 +86,7 @@ func (h *Handler) extensionInfo(w http.ResponseWriter, r *http.Request) {
 			info.DefaultClass.ExposureMode = v1alpha1.ExposureLoadBalancer
 		}
 	case !apierrors.IsNotFound(err):
-		h.extensionError(w, r, err)
+		h.extensionError(w, err)
 		return
 	}
 	_, info.Addresses = h.addresses(ctx)
@@ -94,8 +94,8 @@ func (h *Handler) extensionInfo(w http.ResponseWriter, r *http.Request) {
 }
 
 // extensionError hides the cause from the answer; it goes to the log.
-func (h *Handler) extensionError(w http.ResponseWriter, r *http.Request, err error) {
-	h.Log.Error("extension api", "path", r.URL.Path, "error", err)
+func (h *Handler) extensionError(w http.ResponseWriter, err error) {
+	h.Log.Error("extension api: cannot read the cluster state", "error", err)
 	writeError(w, http.StatusInternalServerError, "cannot read the cluster state")
 }
 
