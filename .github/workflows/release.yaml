@@ -134,6 +134,10 @@ jobs:
           helm package charts/pelican-k8s --version "$v" --app-version "$v" -d dist
           helm package charts/pelican-panel -d dist
           for f in dist/*.tgz; do helm push "$f" "oci://ghcr.io/$owner/pelican-k8s/charts"; done
+      - name: Package the Panel plugin
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: hack/package-panel-plugin.sh "$VERSION" dist
       - name: Release notes from CHANGELOG
         env:
           VERSION: ${{ needs.plan.outputs.version }}
@@ -150,6 +154,8 @@ jobs:
             echo "Images (linux/amd64, linux/arm64): \`ghcr.io/$owner/pelican-k8s/{shim,agent,gateway,operator}:$v\`"
             echo
             echo "Charts: \`helm install pelican-k8s oci://ghcr.io/$owner/pelican-k8s/charts/pelican-k8s --version $v\`"
+            echo
+            echo "Panel plugin (optional, docs/panel.md): \`pelican-k8s-panel-plugin-$v.zip\`"
           } >> notes.md
       # Creates the tag at this commit when it does not exist yet. A tag created
       # with GITHUB_TOKEN starts no workflow, so this does not release twice.
@@ -165,7 +171,10 @@ jobs:
           make_latest: ${{ !contains(needs.plan.outputs.version, '-') }}
           body_path: notes.md
           generate_release_notes: false
-          files: dist/*.tgz
+          files: |
+            dist/*.tgz
+            dist/pelican-k8s-panel-plugin-*
+            dist/panel-plugin-update.json
       # The push that merged the pre-release found it untagged and prepared
       # nothing. Now that it is tagged, open the release PR for X.Y.Z, which
       # follows a pre-release even with nothing new merged. A run started by

@@ -54,6 +54,9 @@ gateway:
   # class's exposure.externalIPs, then the MetalLB pool addresses with
   # metallb.discoverPools, then node addresses).
   externalIPs: []
+  # The API server's --service-node-port-range, which it does not publish. The
+  # Panel plugin uses it to warn about allocation ports; it blocks nothing.
+  nodePortRange: "30000-32767"
   # Offer MetalLB's pool addresses to the Panel's allocation form, so an
   # allocation cannot land on an address MetalLB will never announce. Needs the
   # RBAC below; without MetalLB installed it degrades to externalIPs/nodes.

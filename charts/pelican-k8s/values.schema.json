@@ -162,6 +162,12 @@
           "items": {"$ref": "#/definitions/ipAddress"},
           "default": []
         },
+        "nodePortRange": {
+          "description": "The API server's --service-node-port-range, which it does not publish. The Panel plugin uses it to warn about allocation ports; it blocks nothing.",
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,4}-[1-9][0-9]{0,4}$",
+          "default": "30000-32767"
+        },
         "metallb": {
           "description": "MetalLB integration: offer the addresses of MetalLB IPAddressPools in the Panel's allocation form, so an allocation cannot land on an address MetalLB never announces.",
           "type": "object",

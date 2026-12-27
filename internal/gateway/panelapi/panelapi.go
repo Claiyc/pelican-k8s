@@ -78,6 +78,7 @@ func (h *Handler) Routes() http.Handler {
 	}))
 	mux.HandleFunc("GET /api/system/ips", auth(h.systemIPs))
 	mux.HandleFunc("GET /api/system/utilization", auth(h.utilization))
+	mux.HandleFunc("GET "+extensionPrefix+"/info", auth(h.extensionInfo))
 	mux.HandleFunc("GET /api/servers", auth(h.listServers))
 	mux.HandleFunc("POST /api/servers", auth(h.createServer))
 	mux.HandleFunc("DELETE /api/transfers/{server}", auth(h.unsupported))
@@ -300,28 +301,7 @@ func (h *Handler) diagnostics(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) systemIPs(w http.ResponseWriter, r *http.Request) {
-	ips := h.Cfg.ExternalIPs
-	if len(ips) == 0 {
-		cls, err := h.Store.Class(r.Context(), nil)
-		if err == nil {
-			ips = cls.Spec.Exposure.ExternalIPs
-		}
-	}
-	if len(ips) == 0 && h.Pools != nil {
-		ips = h.Pools.Addresses(r.Context())
-	}
-	if len(ips) == 0 {
-		nodes := &corev1.NodeList{}
-		if err := h.Store.Client.List(r.Context(), nodes); err == nil {
-			for _, n := range nodes.Items {
-				for _, a := range n.Status.Addresses {
-					if a.Type == corev1.NodeExternalIP || a.Type == corev1.NodeInternalIP {
-						ips = append(ips, a.Address)
-					}
-				}
-			}
-		}
-	}
+	ips, _ := h.addresses(r.Context())
 	if ips == nil {
 		ips = []string{}
 	}

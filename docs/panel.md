@@ -341,3 +341,44 @@ The gateway sends SFTP passwords and the node token to that URL, so it logs a
 warning at startup when the URL is plain `http://`; use `https://` unless the
 Panel runs in the same cluster. It follows a Panel redirect only to the same
 host, and each hop keeps its scheme or goes from `http` to `https`.
+
+## 9. The pelican-k8s plugin (optional)
+
+A Panel plugin that shows, on the Panel's own pages, what only the cluster
+knows. It displays and changes nothing: neither the cluster nor any Panel data.
+It needs Panel `v1.0.1` or a later 1.x, and works with any Panel deployment.
+
+| Where | What |
+|---|---|
+| Server → Backups | Tells users that the server's backups are stored temporarily, when they use the local adapter ([operations.md](operations.md#backups)) |
+| Admin → Nodes → a node → Kubernetes | The gateway's version, ready Kubernetes nodes, and what will fail because of the setup: local backups, a missing default class, node addresses offered for LoadBalancer allocations, user allocation ports outside the NodePort range, Panel mounts |
+| Admin → Plugins → Pelican K8s → Settings | Which nodes are pelican-k8s nodes; a switch for the backup warning |
+| Admin → Roles | The permission *Kubernetes → View*, which the node tab needs besides access to the node. Root admins have it |
+
+Nodes that run Docker Wings look as they did before.
+
+### Install
+
+1. Download `pelican-k8s-panel-plugin-<version>.zip` and its `.sha256` from the
+   [latest release](https://github.com/Claiyc/pelican-k8s/releases/latest) and
+   check it, since the Panel does not:
+   `sha256sum -c pelican-k8s-panel-plugin-<version>.zip.sha256`.
+2. Admin → Plugins → *Import from File*, upload the zip, then choose *Install*
+   in the plugin's row. The Panel also rebuilds its assets during an install,
+   which can take minutes. The plugin does not need that, so a failed build in
+   the Panel's log does not matter to it.
+3. Open the plugin's settings. They list the nodes the plugin found.
+
+Upgrade the gateway before installing the plugin. A gateway without the
+extension API does not know the plugin's route, so its node is listed as "not pelican-k8s"
+and nothing else is shown.
+
+### Update and remove
+
+The Panel offers an update in its plugin list when a release has a newer
+plugin, and checks the download's checksum. Upgrade the gateway first.
+Uninstalling the plugin removes what it shows and nothing else.
+
+If the Panel fails after installing or updating a plugin, start it once with
+`PANEL_PLUGIN_SAFE_MODE=true` (`panel.extraEnv` in the chart), which loads no
+plugin, and disable the plugin in the list.

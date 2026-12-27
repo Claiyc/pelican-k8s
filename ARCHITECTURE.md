@@ -212,6 +212,7 @@ not intercept is forwarded to the agent unchanged. Every `/api/servers/:s*` rout
 | `GET /api/system/docker/disk` | Zero values |
 | `DELETE /api/system/docker/image/prune` | `{"ImagesDeleted": null, "SpaceReclaimed": 0}` |
 | `GET /api/system/ips` | The first non-empty source: `gateway.externalIPs`, the default class's `exposure.externalIPs`, MetalLB `IPAddressPool` addresses (`gateway.metallb.discoverPools`; at most `maxAddresses`, cached for a minute), the nodes' external and internal addresses |
+| `GET /api/pelican-k8s/v1/info` | The extension API for the Panel plugin (§5.10) |
 | `GET /api/system/utilization` | Totals are the summed node allocatable memory and ephemeral storage; usage is the sum of the servers' `status.usage` |
 | `GET /api/servers` | List from CRs plus the state cache, polling at most 16 agents at a time for at most 3 s (§5.8) |
 | `POST /api/servers` | Server create flow (§8.1); spec only. For an existing CR: sync plus a new install generation (not a reinstall) |
@@ -402,6 +403,22 @@ clients where the protocol allows it:
 - **SFTP:** a session has open handles in the agent and ends with it. Sessions that moved data in the
   last minute count as in-flight work, which keeps the operator from moving the agent under them
   (§7.7). A login during the gap is closed after authentication.
+
+### 5.10 Extension API and Panel plugin
+
+The Wings API has no place for what only a Kubernetes node knows. The gateway serves that under
+`/api/pelican-k8s/v1/`, behind the same node token as the Wings routes, for the optional Panel plugin in
+`panel-plugin/pelican-k8s` ([docs/panel.md](docs/panel.md), section 9). The extension API only reads, from
+the gateway's caches, and needs no cluster permission beyond what the gateway has.
+
+| Route | Answer |
+|---|---|
+| `GET /info` | `api_version` (the major version in the path), `version` of the gateway, `capabilities` (what this gateway can answer), `nodes` (`ready`, `total`), `default_class` (`name`, `found`, `exposure_mode`), `address_source` (which source `/api/system/ips` uses: `gateway`, `class`, `metallb` or `nodes`), `node_port_range` (`gateway.nodePortRange`) |
+
+The plugin recognises a pelican-k8s node by this route: Wings answers `404`. It asks a node at most every
+five minutes, waits at most 3 s, and keeps the last answer when the gateway is down. The browser never
+calls the extension API: the Panel's server does, and the plugin checks the Panel user's permissions
+before it shows anything. The plugin holds no state a server needs, so every feature of pelican-k8s works without it.
 
 ---
 
