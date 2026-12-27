@@ -51,7 +51,7 @@ file against it when the file starts with
 | `gateway.nodeTokenID` / `gateway.nodeToken` | required unless `existingSecret` | Node credentials from the Panel (`token_id` / `token`) |
 | `gateway.existingSecret` | `""` | Secret with keys `token_id` and `token` instead of the values above |
 | `gateway.advertisedVersion` | `1.0.0` | Wings version reported in `User-Agent` and `/api/system` |
-| `gateway.allowedOrigins` | `[]` | Extra websocket origins |
+| `gateway.allowedOrigins` | `[]` | Extra origins for the console websocket and CORS |
 | `gateway.externalIPs` | `[]` | Addresses returned by `/api/system/ips` (falls back to the default class's `exposure.externalIPs`, then the MetalLB pools with `gateway.metallb.discoverPools`, then node addresses) |
 | `gateway.nodePortRange` | `30000-32767` | The API server's `--service-node-port-range`, which it does not publish. The Panel plugin uses it to warn about allocation ports; it blocks nothing |
 | `gateway.metallb.discoverPools` / `.poolNames` / `.maxAddresses` | `false` / `[]` / `256` | Offer MetalLB `IPAddressPool` addresses from `/api/system/ips` (empty `poolNames` = every pool) |

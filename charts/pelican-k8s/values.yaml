@@ -48,7 +48,8 @@ gateway:
   existingSecret: ""
   # Wings version advertised to the Panel.
   advertisedVersion: "1.0.0"
-  # Extra websocket origins besides panelURL.
+  # Extra origins besides panelURL whose pages may open the console websocket
+  # and read answers (CORS).
   allowedOrigins: []
   # Addresses returned to the Panel for allocations (defaults to the default
   # class's exposure.externalIPs, then the MetalLB pool addresses with

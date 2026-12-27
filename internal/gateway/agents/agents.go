@@ -14,6 +14,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -205,6 +206,13 @@ func (r *Resolver) Proxy(w http.ResponseWriter, req *http.Request, t *Target, re
 			// The agent's User-Agent header carries its own token id; the Panel
 			// validates ours. The caller sets the node header after we return.
 			res.Header.Del("User-Agent")
+			// The same goes for the agent's CORS headers: it does not know the
+			// Panel's URL, and a browser refuses an answer with both.
+			for name := range res.Header {
+				if strings.HasPrefix(name, "Access-Control-") {
+					res.Header.Del(name)
+				}
+			}
 			return nil
 		},
 	}

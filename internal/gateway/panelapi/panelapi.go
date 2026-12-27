@@ -106,10 +106,16 @@ func (h *Handler) Routes() http.Handler {
 	return h.wrap(mux)
 }
 
-// wrap sets the Wings User-Agent on every response and recovers panics.
+// wrap sets the Wings User-Agent and CORS headers on every response, answers
+// preflight requests and recovers panics.
 func (h *Handler) wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("User-Agent", h.Cfg.UserAgent())
+		h.setCORS(w.Header(), r.Header.Get("Origin"))
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		defer func() {
 			if rec := recover(); rec != nil {
 				h.Log.Error("panic in panel api", "error", rec, "path", r.URL.Path)
@@ -118,6 +124,28 @@ func (h *Handler) wrap(next http.Handler) http.Handler {
 		}()
 		next.ServeHTTP(w, r)
 	})
+}
+
+// setCORS lets the Panel's pages read answers, as Wings does
+// (router/middleware SetAccessControlHeaders): the browser uploads files to the
+// node and checks whether it reaches it. An origin that is not allowed is
+// answered with the Panel's, which its browser refuses.
+func (h *Handler) setCORS(header http.Header, origin string) {
+	allow := h.Cfg.PanelURL
+	if origin != h.Cfg.PanelURL {
+		for _, o := range h.Cfg.AllowedOrigins {
+			if o == "*" || o == origin {
+				allow = o
+				break
+			}
+		}
+	}
+	header.Set("Access-Control-Allow-Origin", allow)
+	header.Set("Access-Control-Allow-Credentials", "true")
+	header.Set("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS")
+	header.Set("Access-Control-Allow-Headers", "Accept, Accept-Encoding, Authorization, Cache-Control, Content-Type, Content-Length, Origin, X-Real-IP, X-CSRF-Token")
+	header.Set("Access-Control-Max-Age", "7200")
+	header.Add("Vary", "Origin")
 }
 
 func (h *Handler) requireNodeToken(next http.HandlerFunc) http.HandlerFunc {

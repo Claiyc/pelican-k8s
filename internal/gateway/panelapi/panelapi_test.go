@@ -123,6 +123,7 @@ func newFixture(t *testing.T) *fixture {
 			return
 		}
 		w.Header().Set("User-Agent", "Pelican Wings/agent (id:secret)")
+		w.Header().Set("Access-Control-Allow-Origin", "*")
 		if strings.HasPrefix(r.URL.Path, "/api/servers/") && strings.Count(r.URL.Path, "/") == 3 {
 			if hang {
 				<-r.Context().Done()
@@ -1305,5 +1306,55 @@ func TestAuthenticatedRequestsClearDeadlines(t *testing.T) {
 				t.Fatalf("cleared = %v (status %d)", rec.Cleared(), rec.Code)
 			}
 		})
+	}
+}
+
+// The Panel's pages call the node from the browser, which reads an answer, an
+// error too, only with exactly one matching Access-Control-Allow-Origin.
+func TestCORS(t *testing.T) {
+	f := newFixture(t)
+	f.create()
+	f.addPod()
+	f.h.Cfg.AllowedOrigins = []string{"https://other.example.com"}
+	request := func(method, path, origin, token string) (int, http.Header) {
+		t.Helper()
+		req, err := http.NewRequest(method, f.srv.URL+path, http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Origin", origin)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		return res.StatusCode, res.Header
+	}
+	panelURL := f.h.Cfg.PanelURL
+	for _, tc := range []struct {
+		name, method, path, origin, token string
+		status                            int
+		allow                             string
+	}{
+		{"reachability check", http.MethodGet, "/api/system", panelURL, "", http.StatusUnauthorized, panelURL},
+		{"upload preflight", http.MethodOptions, "/upload/file", panelURL, "", http.StatusNoContent, panelURL},
+		{"answer of the agent", http.MethodGet, "/api/servers/" + uuid + "/files/list-directory", panelURL, nodeToken, http.StatusOK, panelURL},
+		{"allowed origin", http.MethodGet, "/api/system", "https://other.example.com", "", http.StatusUnauthorized, "https://other.example.com"},
+		{"foreign origin", http.MethodGet, "/api/system", "https://evil.example.com", "", http.StatusUnauthorized, panelURL},
+	} {
+		status, header := request(tc.method, tc.path, tc.origin, tc.token)
+		if got := header.Values("Access-Control-Allow-Origin"); status != tc.status || len(got) != 1 || got[0] != tc.allow {
+			t.Errorf("%s: HTTP %d, allowed origins %q, want %d and %q", tc.name, status, got, tc.status, tc.allow)
+		}
+	}
+	if len(f.calls()) != 1 {
+		t.Fatalf("calls to the agent: %v", f.calls())
+	}
+	f.h.Cfg.AllowedOrigins = []string{"*"}
+	if _, header := request(http.MethodGet, "/api/system", "https://any.example.com", ""); header.Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("any origin: %v", header)
 	}
 }

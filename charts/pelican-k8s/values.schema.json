@@ -145,7 +145,7 @@
           "default": "1.0.0"
         },
         "allowedOrigins": {
-          "description": "Extra websocket Origins accepted besides panelURL, as full origins (scheme and host, optional port).",
+          "description": "Extra origins accepted besides panelURL for the console websocket and CORS, as full origins (scheme and host, optional port).",
           "type": "array",
           "uniqueItems": true,
           "items": {
