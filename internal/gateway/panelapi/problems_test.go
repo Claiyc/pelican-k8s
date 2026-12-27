@@ -231,7 +231,25 @@ func TestExtensionServerErrors(t *testing.T) {
 			t.Errorf("%s with a wrong token: %d", path, code)
 		}
 	}
-	if code, body := get(extensionHandler(t, "class", unlimited), extensionPrefix+"/servers/"+uuid, nodeToken); code != http.StatusInternalServerError || strings.Contains(body, "secret detail") {
-		t.Errorf("unreadable class: %d %s", code, body)
+}
+
+// A cluster that cannot be read is an error, not a server without problems.
+func TestExtensionServersUnreadable(t *testing.T) {
+	sharing := class(v1alpha1.ExposureLoadBalancer)
+	sharing.Spec.Exposure.LoadBalancer.Provider = v1alpha1.LoadBalancerMetalLB
+	for _, tc := range []struct {
+		broken, path string
+		cls          *v1alpha1.GameServerClass
+	}{
+		{"servers", "/servers", sharing},
+		{"pods", "/servers", sharing},
+		{"class", "/servers/" + uuid, sharing},
+		{"pods", "/servers/" + uuid, sharing},
+		{"nodes", "/servers/" + uuid, class(v1alpha1.ExposureNodePort)},
+	} {
+		h := extensionHandler(t, tc.broken, tc.cls, gameServer(uuid, "game", false))
+		if code, body := get(h, extensionPrefix+tc.path, nodeToken); code != http.StatusInternalServerError || strings.Contains(body, "secret detail") {
+			t.Errorf("%s with unreadable %s: %d %s", tc.path, tc.broken, code, body)
+		}
 	}
 }

@@ -37,7 +37,10 @@ func extensionHandler(t *testing.T, broken string, objs ...client.Object) *Handl
 	_ = v1alpha1.AddToScheme(scheme)
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).WithInterceptorFuncs(interceptor.Funcs{
 		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
-			if _, ok := list.(*corev1.NodeList); ok && broken == "nodes" {
+			_, nodes := list.(*corev1.NodeList)
+			_, pods := list.(*corev1.PodList)
+			_, servers := list.(*v1alpha1.GameServerList)
+			if nodes && broken == "nodes" || pods && broken == "pods" || servers && broken == "servers" {
 				return errors.New("secret detail")
 			}
 			return c.List(ctx, list, opts...)
