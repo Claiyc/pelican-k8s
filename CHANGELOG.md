@@ -11,6 +11,9 @@ All notable changes to this project are documented here. The format follows
 * The plugin's *Topology* tab on a node's page: an interactive 3D view of which Kubernetes node each server and its agent run on, refreshed every 10 seconds, from the gateway's new `GET /api/pelican-k8s/v1/topology`.
 * The gateway answers `GET /api/pelican-k8s/v1/info` for the plugin; `gateway.nodePortRange` tells it about a changed `--service-node-port-range`.
 
+### Changed
+* A game server image that cannot be pulled shows as `GamePodReady=False` with reason `ImagePullFailed` and as a console line, both with the image and the registry's answer. It used to read `Starting`.
+
 ## [2.8.0] - 2026-12-25
 
 ### Upgrade notes

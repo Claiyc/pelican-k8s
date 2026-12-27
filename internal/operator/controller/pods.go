@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -568,6 +569,9 @@ func (r *GameServerReconciler) reconcileGamePod(s *scope, lost, resizeRecreate *
 		s.requeue = requeueFast
 	case s.agent == nil:
 		r.setCondition(s, v1alpha1.ConditionGamePodReady, metav1.ConditionFalse, "AgentNotReady", "waiting for the agent")
+	case imagePullFailure(pod) != "":
+		r.setCondition(s, v1alpha1.ConditionGamePodReady, metav1.ConditionFalse, reasonImagePullFailed, truncate(imagePullFailure(pod)))
+		s.requeue = requeueFast
 	case !gameContainerRunning(pod):
 		r.setCondition(s, v1alpha1.ConditionGamePodReady, metav1.ConditionFalse, "Starting", "game container is not running yet")
 		s.requeue = requeueFast
@@ -624,6 +628,8 @@ func (r *GameServerReconciler) announceStart(s *scope) {
 			return
 		}
 		msg = "Pulling the image and starting the game container..."
+	case reasonImagePullFailed:
+		msg = "The image cannot be pulled, trying again: " + cur.Message
 	default:
 		return
 	}
@@ -932,6 +938,39 @@ func sandboxReady(pod *corev1.Pod) bool {
 		}
 	}
 	return len(pod.Status.InitContainerStatuses)+len(pod.Status.ContainerStatuses) > 0
+}
+
+// reasonImagePullFailed is the GamePodReady reason while kubelet cannot get an
+// image of the game pod.
+const reasonImagePullFailed = "ImagePullFailed"
+
+// imagePullFailure returns which image of a pod kubelet cannot get and why. The
+// init containers count too: one of them runs the egg's image before the game
+// container does.
+func imagePullFailure(pod *corev1.Pod) string {
+	for _, cs := range slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses) {
+		w := cs.State.Waiting
+		if w == nil {
+			continue
+		}
+		switch w.Reason {
+		case "ErrImagePull", "ImagePullBackOff", "InvalidImageName", "ErrImageNeverPull", "ImageInspectError", "RegistryUnavailable", "SignatureValidationFailed":
+		default:
+			continue
+		}
+		// Between two attempts the message is `Back-off pulling image "x":
+		// ErrImagePull: <cause>`. Only the cause is kept, so that the condition
+		// does not change with every attempt.
+		cause := w.Message
+		if _, after, ok := strings.Cut(cause, "ErrImagePull: "); ok {
+			cause = after
+		}
+		if cause == "" {
+			cause = w.Reason
+		}
+		return cs.Image + ": " + cause
+	}
+	return ""
 }
 
 // gameContainerRunning reports whether the game container runs now.
