@@ -154,7 +154,7 @@ Branch protection on `master` requires these checks to pass before a pull
 request can merge, auto-merge included: *Build and test*, *golangci-lint*,
 *Fuzz*, *Spike (agent + shim in Docker)*, *Coverage and quality reports*
 (which carries the SonarQube Cloud quality gate), *Helm charts*, *Analyze Go*,
-*Panel pinned on kind*, *Placement on kind*, the four *Image vulnerability
+*Panel pinned on kind*, *Panel plugin*, *Placement on kind*, the four *Image vulnerability
 scan* jobs, and the checks the code scanning and quality services post:
 *CodeQL* and *Trivy* (no new code scanning alert), *codecov/patch* (the
 changed lines' coverage target) and *SonarCloud Code Analysis*.
@@ -166,6 +166,20 @@ the analysis runs, which needs `SONAR_TOKEN`: it is a repository secret and a
 Dependabot secret, so Dependabot pull requests are analysed too. A pull request
 from a fork gets neither and cannot produce the check, so a maintainer merges
 it after checking it otherwise.
+
+### Dependabot auto-merge
+
+The *Dependabot auto-merge* workflow enables GitHub's auto-merge (squash) on
+every open Dependabot pull request, major versions included, so each one
+merges once the required checks pass and no review thread is open. A failed
+check or a conflict keeps the pull request open. Convert a pull request to a
+draft to hold it back, or close it to skip the version. Running the workflow by
+hand covers every open Dependabot pull request.
+
+The workflow needs the `RELEASE_PR_TOKEN` secret (see [Releases](#releases)),
+because a merge made with the default `GITHUB_TOKEN` starts no workflows on
+`master`: no images and no release PR update. Merging updates of GitHub Actions
+also requires *Workflows* write access on that token.
 
 ### Standing Scorecard findings
 
