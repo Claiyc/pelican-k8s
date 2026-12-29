@@ -39,7 +39,7 @@ the eggs and the Wings core logic stay unmodified.
 
 ## Panel plugin
 
-The optional [Panel plugin](docs/panel.md#9-the-pelican-k8s-plugin-optional)
+The optional [Panel plugin](https://pelican.dev/plugins/pelican-k8s)
 displays the Kubernetes status of servers and nodes in the Panel: `GameServer`
 conditions, scheduling, configuration errors and a 3D topology of nodes, game
 pods and agent pods. It is read-only.
