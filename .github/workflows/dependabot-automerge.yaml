@@ -1,0 +1,56 @@
+# Turns on GitHub's auto-merge (squash) for Dependabot's pull requests, so
+# each one merges once every required check on master has passed. A failed
+# check, an unresolved review thread or a conflict keeps it open. To hold one
+# back, convert it to a draft.
+name: Dependabot auto-merge
+
+on:
+  # Runs from the default branch when CI starts on a pull request. A
+  # pull_request run started by Dependabot would not get RELEASE_PR_TOKEN, only
+  # Dependabot's own secrets.
+  workflow_run:
+    workflows: [CI]
+    types: [requested]
+  # Covers every open Dependabot pull request, e.g. after an outage.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependabot-automerge
+
+jobs:
+  enable:
+    name: Enable auto-merge
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'pull_request' &&
+       startsWith(github.event.workflow_run.head_branch, 'dependabot/') &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      # A merge made with the default GITHUB_TOKEN starts no workflows on
+      # master: no images, no release PR update. So there is no fallback to it.
+      GH_TOKEN: ${{ secrets.RELEASE_PR_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      BASE: ${{ github.event.repository.default_branch }}
+    steps:
+      # Nothing from the pull requests is checked out or run. The author filter
+      # decides, not the branch name.
+      - name: Enable auto-merge on Dependabot's open pull requests
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::the RELEASE_PR_TOKEN secret is missing (docs/development.md)"
+            exit 1
+          fi
+          prs=$(gh pr list --app dependabot --base "$BASE" --state open --limit 100 \
+            --json number,isDraft,autoMergeRequest \
+            --jq '.[] | select((.isDraft | not) and .autoMergeRequest == null) | .number')
+          rc=0
+          for n in $prs; do
+            echo "Enabling auto-merge on #$n"
+            gh pr merge "$n" --auto --squash || { echo "::error::could not enable auto-merge on #$n"; rc=1; }
+          done
+          exit "$rc"
