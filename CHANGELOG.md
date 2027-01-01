@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [3.0.1] - 2027-01-01
+
+### What's Changed
+* docs: use technical language for the Panel plugin by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/257
+* ci: enable auto-merge for Dependabot pull requests by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/260
+* build(deps): bump softprops/action-gh-release from 3.1.0 to 3.1.1 by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/259
+* docs: link the README to the Panel plugin on the Pelican Hub by @Claiyc in https://github.com/Claiyc/pelican-k8s/pull/261
+* build(deps): bump github.com/creack/pty from 1.1.24 to 1.1.25 by @dependabot[bot] in https://github.com/Claiyc/pelican-k8s/pull/262
+
 ## [3.0.0] - 2026-12-27
 
 ### Added
@@ -490,7 +499,8 @@ with the Paper and Vanilla Minecraft eggs.
 - Local (`wings` adapter) backups live on the pod's scratch volume and do not survive pod recreation; use the S3 adapter.
 - Wings is pinned to a fork branch carrying four opt-in hooks until they are merged upstream.
 
-[Unreleased]: https://github.com/Claiyc/pelican-k8s/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/Claiyc/pelican-k8s/compare/v3.0.1...HEAD
+[3.0.1]: https://github.com/Claiyc/pelican-k8s/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/Claiyc/pelican-k8s/compare/v2.8.0...v3.0.0
 [2.8.0]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.5...v2.8.0
 [2.7.5]: https://github.com/Claiyc/pelican-k8s/compare/v2.7.4...v2.7.5
